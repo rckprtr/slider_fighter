@@ -42,9 +42,9 @@ export class SceneManager {
   private time = 0;
 
   // Reusable scratch vectors (zero per-frame allocations)
-  private readonly desiredPos = new THREE.Vector3(0, CAMERA_BASE_HEIGHT * 0.76, CAMERA_BASE_Z_OFFSET * 0.76);
-  private readonly desiredLook = new THREE.Vector3(0, 0.9, 0);
-  private readonly currentLook = new THREE.Vector3(0, 0.9, 0);
+  private readonly desiredPos = new THREE.Vector3(0, CAMERA_BASE_HEIGHT * 0.55, CAMERA_BASE_Z_OFFSET * 0.62);
+  private readonly desiredLook = new THREE.Vector3(0, 1.0, 0);
+  private readonly currentLook = new THREE.Vector3(0, 1.0, 0);
   private readonly shakeOffset = new THREE.Vector3();
 
   private readonly onResizeBound: () => void;
@@ -70,8 +70,8 @@ export class SceneManager {
       0.5,
       140,
     );
-    this.camera.position.set(0, CAMERA_BASE_HEIGHT * 0.76, CAMERA_BASE_Z_OFFSET * 0.76);
-    this.camera.lookAt(0, 0.9, 0);
+    this.camera.position.set(0, CAMERA_BASE_HEIGHT * 0.55, CAMERA_BASE_Z_OFFSET * 0.62);
+    this.camera.lookAt(0, 1.0, 0);
 
     // WebGL2 Renderer with ACESFilmic & PCFSoftShadowMap
     this.renderer = new THREE.WebGLRenderer({
@@ -267,48 +267,49 @@ export class SceneManager {
   ): void {
     this.time += dt;
 
-    // Portrait scale balances mobile framing while zoomed ~23-24% closer on both desktop & portrait
+    // Portrait scale balances mobile framing while pulling chase cam ~22% closer with a lower, dramatic 3/4 pitch
     const portraitScale = this.isPortrait ? 1.24 : 1.0;
-    const playZoom = this.isPortrait ? 0.77 : 0.76;
-    const portraitLookBiasZ = this.isPortrait ? CAMERA_PORTRAIT_LOOK_Z_BIAS * 0.85 : 0;
+    const playHeightZoom = this.isPortrait ? 0.55 : 0.50;
+    const playZZoom = this.isPortrait ? 0.62 : 0.61;
+    const portraitLookBiasZ = this.isPortrait ? CAMERA_PORTRAIT_LOOK_Z_BIAS * 0.72 : 0;
 
     if (this.mode === 'title') {
       const orbitAngle = this.time * 0.24;
-      const orbitR = 14.5 * portraitScale;
+      const orbitR = 13.4 * portraitScale;
       this.desiredPos.set(
         Math.sin(orbitAngle) * orbitR,
-        (11.2 + Math.sin(this.time * 0.5) * 0.65) * portraitScale,
+        (9.6 + Math.sin(this.time * 0.5) * 0.55) * portraitScale,
         Math.cos(orbitAngle) * orbitR,
       );
-      this.desiredLook.set(0, 1.1, 0);
+      this.desiredLook.set(0, 1.15, 0);
     } else if (this.mode === 'boss_intro') {
       this.desiredPos.set(
-        bossX * 0.55,
-        9.4 * portraitScale,
-        bossZ + 10.6 * portraitScale,
+        bossX * 0.62,
+        8.2 * portraitScale,
+        bossZ + 9.4 * portraitScale,
       );
       this.desiredLook.set(bossX, 1.8, bossZ);
     } else if (this.mode === 'victory') {
       const orbitAngle = this.time * 0.55;
-      const orbitR = 9.6 * portraitScale;
+      const orbitR = 8.4 * portraitScale;
       this.desiredPos.set(
         targetX + Math.sin(orbitAngle) * orbitR,
-        7.4 * portraitScale,
+        6.4 * portraitScale,
         targetZ + Math.cos(orbitAngle) * orbitR,
       );
       this.desiredLook.set(targetX, 1.2, targetZ);
     } else {
-      // Active chase cam ('play') — pulled ~23-24% closer for bold hero & spark readability
-      const followFactor = this.isPortrait ? 0.64 : 0.74;
-      const lookFactor = this.isPortrait ? 0.78 : 0.84;
+      // Active chase cam ('play') — pulled ~22% closer with dramatic 3/4 pitch for hero detail + cheering crowd
+      const followFactor = this.isPortrait ? 0.74 : 0.82;
+      const lookFactor = this.isPortrait ? 0.86 : 0.9;
       this.desiredPos.set(
         targetX * followFactor,
-        CAMERA_BASE_HEIGHT * portraitScale * playZoom,
-        targetZ * followFactor + CAMERA_BASE_Z_OFFSET * portraitScale * playZoom,
+        CAMERA_BASE_HEIGHT * portraitScale * playHeightZoom,
+        targetZ * followFactor + CAMERA_BASE_Z_OFFSET * portraitScale * playZZoom,
       );
       this.desiredLook.set(
         targetX * lookFactor,
-        0.9,
+        1.25,
         targetZ * lookFactor + portraitLookBiasZ,
       );
     }

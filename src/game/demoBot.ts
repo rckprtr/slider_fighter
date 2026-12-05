@@ -1,4 +1,4 @@
-import { ARENA_RADIUS } from '../config';
+import { getArenaWallInfo } from '../config';
 import type { BossAttackState, GamePhase, InputState, MiniBossState } from '../types';
 
 export interface DemoBotTarget {
@@ -216,21 +216,23 @@ export class DemoBot {
         }
       }
     } else {
-      // Patrol energetically around center-midway
+      // Patrol energetically around center-midway within non-circular plaza
       const centerDist = Math.hypot(view.playerX, view.playerZ) || 0.001;
       const orbitX = -view.playerZ / centerDist;
       const orbitZ = view.playerX / centerDist;
-      desiredX += orbitX * this.strafeSign - (view.playerX / ARENA_RADIUS) * 0.8;
-      desiredZ += orbitZ * this.strafeSign - (view.playerZ / ARENA_RADIUS) * 0.8;
+      const wall = getArenaWallInfo(view.playerX, view.playerZ);
+      const radialFrac = Math.min(1, wall.distFromCenter / Math.max(1, wall.boundaryRadius));
+      desiredX += orbitX * this.strafeSign + wall.normalX * radialFrac * 0.85;
+      desiredZ += orbitZ * this.strafeSign + wall.normalZ * radialFrac * 0.85;
     }
 
-    // 3. Soft rim avoidance so bot stays in dramatic camera center
-    const radialDist = Math.hypot(view.playerX, view.playerZ);
-    const softRim = ARENA_RADIUS - 3.2;
-    if (radialDist > softRim && radialDist > 0.001) {
-      const pull = ((radialDist - softRim) / 3.2) * 2.4;
-      desiredX -= (view.playerX / radialDist) * pull;
-      desiredZ -= (view.playerZ / radialDist) * pull;
+    // 3. Soft wall avoidance along true non-circular plaza normal so bot stays in dramatic camera center
+    const wallInfo = getArenaWallInfo(view.playerX, view.playerZ);
+    const safeWallMargin = 3.4;
+    if (wallInfo.distToWall < safeWallMargin) {
+      const pull = ((safeWallMargin - wallInfo.distToWall) / safeWallMargin) * 2.6;
+      desiredX += wallInfo.normalX * pull;
+      desiredZ += wallInfo.normalZ * pull;
     }
 
     if (evadeUrgent && view.slideReady && this.slideThrottle <= 0) {

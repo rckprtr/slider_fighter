@@ -1,6 +1,5 @@
 import {
   ALLY_RADIUS,
-  ARENA_RADIUS,
   BOSS_INTRO_SEC,
   BOSS_RADIUS,
   COMBO_WINDOW_SEC,
@@ -27,7 +26,10 @@ import {
   SCORE_ENEMY_BASE,
   SCORE_MAX_COMBO_MULT,
   SCORE_MINIBOSS,
+  clampToArena,
   createEmptyRoundUpgrades,
+  getArenaRadiusAtAngle,
+  getArenaWallInfo,
   getGearThresholds,
   getRoundConfig,
   type RoundConfig,
@@ -201,20 +203,6 @@ function normalizeAngle(a: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
-}
-
-function clampToArena(x: number, z: number, radius: number): { x: number; z: number; hitRim: boolean } {
-  const maxR = ARENA_RADIUS - radius;
-  const distSq = x * x + z * z;
-  if (distSq > maxR * maxR) {
-    const dist = Math.sqrt(distSq) || 0.001;
-    return {
-      x: (x / dist) * maxR,
-      z: (z / dist) * maxR,
-      hitRim: true,
-    };
-  }
-  return { x, z, hitRim: false };
 }
 
 export class GameEngine {
@@ -803,6 +791,20 @@ export class GameEngine {
       const clamped = clampToArena(this.playerX, this.playerZ, PLAYER_RADIUS);
       this.playerX = clamped.x;
       this.playerZ = clamped.z;
+      if (clamped.hitWall) {
+        // Deflect slide smoothly along the non-circular midway wall tangent
+        const dot = this.slideDirX * clamped.normalX + this.slideDirZ * clamped.normalZ;
+        if (dot < 0) {
+          const tx = this.slideDirX - clamped.normalX * dot;
+          const tz = this.slideDirZ - clamped.normalZ * dot;
+          const tLen = Math.hypot(tx, tz);
+          if (tLen > 0.15) {
+            this.slideDirX = tx / tLen;
+            this.slideDirZ = tz / tLen;
+            this.playerFacing = Math.atan2(this.slideDirX, this.slideDirZ);
+          }
+        }
+      }
 
       // Spark & skid VFX during slide
       this.slideSparkAccum += dt;
@@ -1259,19 +1261,26 @@ export class GameEngine {
     const kind = forcedKind ?? kinds[Math.floor(Math.random() * kinds.length)];
     const radius = ENEMY_RADII[kind];
 
-    // Pick perimeter spawn point at least 8.5m away from player
+    // Pick non-circular perimeter spawn point at least 8.5m away from player
     let angle = Math.random() * Math.PI * 2;
+    let spawnX = 0;
+    let spawnZ = 0;
+    const spawnInset = Math.max(1.4, radius + 0.6);
     for (let attempt = 0; attempt < 6; attempt++) {
-      const candidateX = Math.cos(angle) * (ARENA_RADIUS - 1.4);
-      const candidateZ = Math.sin(angle) * (ARENA_RADIUS - 1.4);
+      const spawnR = Math.max(2, getArenaRadiusAtAngle(angle) - spawnInset);
+      const candidateX = Math.cos(angle) * spawnR;
+      const candidateZ = Math.sin(angle) * spawnR;
+      spawnX = candidateX;
+      spawnZ = candidateZ;
       if (Math.hypot(candidateX - this.playerX, candidateZ - this.playerZ) >= 8.5) {
         break;
       }
       angle += Math.PI / 3;
     }
 
-    const x = Math.cos(angle) * (ARENA_RADIUS - 1.4);
-    const z = Math.sin(angle) * (ARENA_RADIUS - 1.4);
+    const clampedSpawn = clampToArena(spawnX, spawnZ, radius + 0.4);
+    const x = clampedSpawn.x;
+    const z = clampedSpawn.z;
 
     let baseSpeed = 3.5;
     let hp = 1;
@@ -1454,15 +1463,14 @@ export class GameEngine {
         }
       }
 
-      // Boundary hysteresis
+      // Boundary hysteresis along true non-circular plaza normal
       const clamped = clampToArena(e.x, e.z, e.radius);
-      if (clamped.hitRim) {
+      if (clamped.hitWall) {
         e.x = clamped.x;
         e.z = clamped.z;
-        // Nudge velocity cleanly inward
-        const rDist = Math.hypot(e.x, e.z) || 1;
-        e.vx -= (e.x / rDist) * 2.5;
-        e.vz -= (e.z / rDist) * 2.5;
+        // Nudge velocity cleanly inward along the wall normal
+        e.vx += clamped.normalX * 2.5;
+        e.vz += clamped.normalZ * 2.5;
       }
 
       // Player contact damage
@@ -1513,9 +1521,11 @@ export class GameEngine {
 
   private spawnMiniBoss(): void {
     const angle = Math.atan2(this.playerZ, this.playerX) + Math.PI;
+    const spawnR = Math.max(3, getArenaRadiusAtAngle(angle) - 3.0);
+    const clampedSpawn = clampToArena(Math.cos(angle) * spawnR, Math.sin(angle) * spawnR, MINIBOSS_RADIUS + 0.8);
     this.miniBossActive = true;
-    this.miniBossX = Math.cos(angle) * (ARENA_RADIUS - 3.0);
-    this.miniBossZ = Math.sin(angle) * (ARENA_RADIUS - 3.0);
+    this.miniBossX = clampedSpawn.x;
+    this.miniBossZ = clampedSpawn.z;
     this.miniBossVx = 0;
     this.miniBossVz = 0;
     this.miniBossMaxHp = this.roundConfig.miniBossHp;
@@ -1592,7 +1602,7 @@ export class GameEngine {
       }
 
       const clamped = clampToArena(this.miniBossX, this.miniBossZ, MINIBOSS_RADIUS);
-      if (clamped.hitRim || this.miniBossStateTimer <= 0) {
+      if (clamped.hitWall || this.miniBossStateTimer <= 0) {
         this.miniBossX = clamped.x;
         this.miniBossZ = clamped.z;
         this.miniBossState = 'dizzy';
@@ -1932,7 +1942,7 @@ export class GameEngine {
       }
 
       const clamped = clampToArena(this.bossX, this.bossZ, BOSS_RADIUS);
-      if (clamped.hitRim) {
+      if (clamped.hitWall) {
         this.bossX = clamped.x;
         this.bossZ = clamped.z;
         this.bossState = 'dizzy';
@@ -2071,7 +2081,8 @@ export class GameEngine {
       p.z += p.vz * dt;
       p.life -= dt;
 
-      const outOfBounds = p.x * p.x + p.z * p.z > (ARENA_RADIUS + 1) * (ARENA_RADIUS + 1);
+      const wallInfo = getArenaWallInfo(p.x, p.z);
+      const outOfBounds = wallInfo.distToWall < -1.0;
       if (p.life <= 0 || outOfBounds) {
         this.projectiles.splice(i, 1);
         continue;
@@ -2085,10 +2096,11 @@ export class GameEngine {
   }
 
   private spawnShockPuddle(x: number, z: number, radius: number, duration: number): void {
+    const clamped = clampToArena(x, z, Math.min(radius * 0.5, 1.5));
     this.puddles.push({
       id: this.nextEntityId++,
-      x,
-      z,
+      x: clamped.x,
+      z: clamped.z,
       radius,
       life: duration,
       maxLife: duration,

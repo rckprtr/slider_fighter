@@ -8,10 +8,171 @@ import type {
 } from './types';
 
 // ============================================================================
-// SINGLE SOURCE OF TRUTH — SPATIAL & ARENA CONSTANTS
+// SINGLE SOURCE OF TRUTH — SPATIAL & NON-CIRCULAR HAUNTED MIDWAY PLAZA
 // ============================================================================
-export const ARENA_RADIUS = 18;
-export const ARENA_VISUAL_RIM_RADIUS = 18.7;
+export const ARENA_RADIUS = 18; // Nominal average radius for legacy consumers
+export const ARENA_VISUAL_RIM_RADIUS = 18.7; // Nominal outer curb radius
+export const ARENA_HALF_WIDTH = 21.5; // Elongated X-axis midway street-plaza half-width
+export const ARENA_HALF_DEPTH = 15.5; // Z-axis midway courtyard half-depth
+export const ARENA_SUPERELLIPSE_EXP = 3.2; // Rounded-rect chamfered corners (smooth, zero trapping pockets)
+export const ARENA_CURB_WIDTH = 0.7;
+
+export interface ArenaOutlinePoint {
+  x: number;
+  z: number;
+  angle: number;
+  nx: number; // Inward unit normal X
+  nz: number; // Inward unit normal Z
+}
+
+export interface ArenaWallInfo {
+  distFromCenter: number;
+  boundaryRadius: number;
+  distToWall: number; // Positive inside, 0 on wall, negative outside (perpendicular to wall)
+  normalX: number; // Inward unit normal X
+  normalZ: number; // Inward unit normal Z
+  inside: boolean;
+}
+
+export interface ArenaClampResult {
+  x: number;
+  z: number;
+  hitWall: boolean;
+  normalX: number;
+  normalZ: number;
+}
+
+/**
+ * Analytical polar radius of the non-circular Ghost Town Haunted Midway Plaza.
+ * Combines an elongated rounded-rectangle superellipse (wider along X than Z)
+ * with subtle asymmetric street-plaza bay harmonics so the arena is unmistakably
+ * non-circular while remaining C-infinity smooth with zero sharp trapping pockets.
+ */
+export function getArenaRadiusAtAngle(theta: number): number {
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  const absCos = Math.abs(cos);
+  const absSin = Math.abs(sin);
+
+  const tx = Math.pow(absCos / ARENA_HALF_WIDTH, ARENA_SUPERELLIPSE_EXP);
+  const tz = Math.pow(absSin / ARENA_HALF_DEPTH, ARENA_SUPERELLIPSE_EXP);
+  const baseRadius = Math.pow(tx + tz, -1 / ARENA_SUPERELLIPSE_EXP);
+
+  // Subtle organic midway street-plaza bays (gentle low-order harmonics)
+  const bayOffset =
+    0.58 * Math.cos(2 * theta - 0.35) +
+    0.46 * Math.sin(3 * theta + 0.42) +
+    0.28 * Math.cos(4 * theta);
+
+  return baseRadius + bayOffset;
+}
+
+function getArenaInwardNormalAtAngle(theta: number, r: number): { nx: number; nz: number } {
+  const eps = 0.001;
+  const dr = (getArenaRadiusAtAngle(theta + eps) - getArenaRadiusAtAngle(theta - eps)) / (2 * eps);
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+
+  // Tangent along increasing theta: d/dtheta (r cos, r sin)
+  const tx = dr * cos - r * sin;
+  const tz = dr * sin + r * cos;
+
+  // Inward normal is (-tz, tx) normalized (always has negative dot with radial vector)
+  const invLen = 1 / (Math.hypot(tx, tz) || 1);
+  return {
+    nx: -tz * invLen,
+    nz: tx * invLen,
+  };
+}
+
+/**
+ * Returns ordered perimeter points around the Haunted Midway Plaza with inward unit normals.
+ * Positive `inset` moves inward into the playable floor; negative `inset` expands outward
+ * along the exact surface normal (ideal for curbs, barriers, fences, lamps, and cheering crowd).
+ */
+export function getArenaOutlinePoints(segments = 96, inset = 0): ArenaOutlinePoint[] {
+  const count = Math.max(12, Math.floor(segments));
+  const points: ArenaOutlinePoint[] = new Array(count);
+
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2;
+    const r = getArenaRadiusAtAngle(angle);
+    const { nx, nz } = getArenaInwardNormalAtAngle(angle, r);
+    points[i] = {
+      x: Math.cos(angle) * r + nx * inset,
+      z: Math.sin(angle) * r + nz * inset,
+      angle,
+      nx,
+      nz,
+    };
+  }
+
+  return points;
+}
+
+/**
+ * Computes exact signed perpendicular distance to the non-circular arena wall
+ * and the inward unit normal at `(x, z)`.
+ */
+export function getArenaWallInfo(x: number, z: number): ArenaWallInfo {
+  const distFromCenter = Math.hypot(x, z);
+  const theta = distFromCenter > 1e-6 ? Math.atan2(z, x) : 0;
+  const boundaryRadius = getArenaRadiusAtAngle(theta);
+  const { nx, nz } = getArenaInwardNormalAtAngle(theta, boundaryRadius);
+
+  const bx = Math.cos(theta) * boundaryRadius;
+  const bz = Math.sin(theta) * boundaryRadius;
+  // Project (point - boundary) onto inward normal: >0 inside, <0 outside
+  const distToWall = (x - bx) * nx + (z - bz) * nz;
+
+  return {
+    distFromCenter,
+    boundaryRadius,
+    distToWall,
+    normalX: nx,
+    normalZ: nz,
+    inside: distToWall >= 0,
+  };
+}
+
+/**
+ * Clamps `(x, z)` inside the non-circular Haunted Midway Plaza with an optional inward `margin`.
+ * Returns the clamped position, whether the wall was hit, and the inward unit wall normal.
+ */
+export function clampToArena(x: number, z: number, margin = 0): ArenaClampResult {
+  const info = getArenaWallInfo(x, z);
+  if (info.distToWall >= margin) {
+    return {
+      x,
+      z,
+      hitWall: false,
+      normalX: info.normalX,
+      normalZ: info.normalZ,
+    };
+  }
+
+  const push = margin - info.distToWall;
+  let cx = x + info.normalX * push;
+  let cz = z + info.normalZ * push;
+
+  // Guard against extreme overshoot landing slightly past the curved corner
+  const check = getArenaWallInfo(cx, cz);
+  if (check.distToWall < margin - 0.001) {
+    const theta = Math.atan2(cz, cx);
+    const safeR = Math.max(0.5, getArenaRadiusAtAngle(theta) - margin);
+    cx = Math.cos(theta) * safeR;
+    cz = Math.sin(theta) * safeR;
+  }
+
+  return {
+    x: cx,
+    z: cz,
+    hitWall: true,
+    normalX: info.normalX,
+    normalZ: info.normalZ,
+  };
+}
+
 export const PLAYER_RADIUS = 0.68;
 export const ALLY_RADIUS = 0.58;
 export const MINIBOSS_RADIUS = 1.25;
@@ -316,50 +477,53 @@ export function getGearThresholds(takedownsForBoss: number): GearPartDef[] {
 }
 
 // ============================================================================
-// DETERMINISTIC ARENA PERIMETER LAYOUT (OUTSIDE PLAYABLE ARENA_RADIUS = 18)
+// DETERMINISTIC ARENA PERIMETER LAYOUT (OUTSIDE NON-CIRCULAR MIDWAY PLAZA)
 // Ensures zero foreground camera occlusion on bottom (south +Z) arc
 // ============================================================================
 export const ARENA_LAMP_POSTS: ArenaLampPost[] = Array.from({ length: 8 }, (_, i) => {
   const angle = (i / 8) * Math.PI * 2 + Math.PI / 8;
-  const r = ARENA_VISUAL_RIM_RADIUS + 1.1;
+  const r = getArenaRadiusAtAngle(angle);
+  const { nx, nz } = getArenaInwardNormalAtAngle(angle, r);
+  const offset = ARENA_CURB_WIDTH + 1.1;
   return {
-    x: Math.cos(angle) * r,
-    z: Math.sin(angle) * r,
-    angle,
+    x: Math.cos(angle) * r - nx * offset,
+    z: Math.sin(angle) * r - nz * offset,
+    angle: Math.atan2(-nz, -nx),
     color: i % 2 === 0 ? 0xff9b3d : 0x22d3ee,
   };
 });
 
 export function buildArenaProps(): ArenaPropPlacement[] {
   const props: ArenaPropPlacement[] = [];
+  const southClipZ = getArenaRadiusAtAngle(Math.PI / 2) * 0.78;
 
-  // Caution-striped jersey barriers around perimeter (leaving south-front low & clear)
-  const barrierCount = 18;
-  for (let i = 0; i < barrierCount; i++) {
-    const angle = (i / barrierCount) * Math.PI * 2;
-    const z = Math.sin(angle) * (ARENA_VISUAL_RIM_RADIUS + 0.45);
-    const x = Math.cos(angle) * (ARENA_VISUAL_RIM_RADIUS + 0.45);
-    // Skip tall props directly in front-bottom camera wedge (z > 14) to protect 9:16 visibility
-    if (z > 14.5) continue;
+  // Caution-striped jersey barriers around non-circular perimeter (leaving south-front low & clear)
+  const barrierOutline = getArenaOutlinePoints(20, -(ARENA_CURB_WIDTH + 0.45));
+  for (let i = 0; i < barrierOutline.length; i++) {
+    const pt = barrierOutline[i];
+    // Skip tall props directly in front-bottom camera wedge to protect 9:16 visibility
+    if (pt.z > southClipZ) continue;
     props.push({
       kind: 'barrier',
-      x,
-      z,
-      rotationY: -angle + Math.PI / 2,
+      x: pt.x,
+      z: pt.z,
+      rotationY: Math.atan2(pt.nx, pt.nz),
       scale: 1,
     });
   }
 
-  // Hay bales & oil drums clustered outside barriers
+  // Hay bales & oil drums clustered outside barriers along the plaza contour
   const clusterAngles = [-2.55, -1.9, -1.2, -0.55, 0.2, 2.85];
   for (let i = 0; i < clusterAngles.length; i++) {
     const a = clusterAngles[i];
-    const r = ARENA_VISUAL_RIM_RADIUS + 2.1;
+    const r = getArenaRadiusAtAngle(a);
+    const { nx, nz } = getArenaInwardNormalAtAngle(a, r);
+    const offset = ARENA_CURB_WIDTH + 2.1;
     props.push({
       kind: i % 2 === 0 ? 'hay_bale' : 'oil_drum',
-      x: Math.cos(a) * r,
-      z: Math.sin(a) * r,
-      rotationY: a + 0.4,
+      x: Math.cos(a) * r - nx * offset,
+      z: Math.sin(a) * r - nz * offset,
+      rotationY: Math.atan2(nx, nz) + 0.4,
       scale: 0.95 + (i % 3) * 0.08,
     });
   }
@@ -367,12 +531,14 @@ export function buildArenaProps(): ArenaPropPlacement[] {
   // Haunted carnival / Ghost Town booth silhouettes on north/west/east backdrop
   const boothAngles = [-2.35, -1.57, -0.78];
   for (const a of boothAngles) {
-    const r = ARENA_VISUAL_RIM_RADIUS + 5.6;
+    const r = getArenaRadiusAtAngle(a);
+    const { nx, nz } = getArenaInwardNormalAtAngle(a, r);
+    const offset = ARENA_CURB_WIDTH + 5.6;
     props.push({
       kind: 'booth',
-      x: Math.cos(a) * r,
-      z: Math.sin(a) * r,
-      rotationY: -a - Math.PI / 2,
+      x: Math.cos(a) * r - nx * offset,
+      z: Math.sin(a) * r - nz * offset,
+      rotationY: Math.atan2(nx, nz),
       scale: 1,
     });
   }

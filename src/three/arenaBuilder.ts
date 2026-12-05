@@ -1,15 +1,45 @@
 import * as THREE from 'three';
 import {
+  ARENA_CURB_WIDTH,
   ARENA_LAMP_POSTS,
-  ARENA_RADIUS,
-  ARENA_VISUAL_RIM_RADIUS,
   buildArenaProps,
+  getArenaOutlinePoints,
+  getArenaRadiusAtAngle,
 } from '../config';
 
+interface SpectatorData {
+  x: number;
+  z: number;
+  yaw: number;
+  heightScale: number;
+  phase: number;
+  speed: number;
+  bounceAmp: number;
+  leanAmp: number;
+}
+
+interface CrowdArmData {
+  spectatorIdx: number;
+  side: -1 | 1; // -1 left, +1 right
+  phaseOffset: number;
+  waveSpeed: number;
+  waveAmp: number;
+}
+
+interface CrowdPhoneData {
+  spectatorIdx: number;
+  side: -1 | 1;
+  flashPeriod: number;
+  flashOffset: number;
+}
+
+const FLOOR_UV_SPAN = 50; // Uniform 1:1 world-to-UV span (covers +/-25m around plaza)
+
 /**
- * Builds the Ghost Town Haunted Midway circular arena using procedural CanvasTextures
- * and InstancedMesh batching so the entire environment costs ~13 draw calls.
- * Zero opaque foreground props block the south (+Z) portrait camera wedge.
+ * Builds the non-circular Ghost Town Haunted Midway Plaza using procedural CanvasTextures
+ * and InstancedMesh batching, plus an animated cheering crowd behind the barricades
+ * (<= 4 draw calls for the entire crowd). Zero opaque foreground props block the south (+Z)
+ * portrait camera wedge.
  */
 export class ArenaBuilder {
   public readonly group = new THREE.Group();
@@ -22,6 +52,16 @@ export class ArenaBuilder {
   private lampConeInstanced: THREE.InstancedMesh | null = null;
   private neonSignMat: THREE.MeshStandardMaterial | null = null;
 
+  // Animated cheering crowd (4 InstancedMesh draw calls total)
+  private crowdTorsoInst: THREE.InstancedMesh | null = null;
+  private crowdHeadInst: THREE.InstancedMesh | null = null;
+  private crowdArmInst: THREE.InstancedMesh | null = null;
+  private crowdPhoneInst: THREE.InstancedMesh | null = null;
+  private readonly spectators: SpectatorData[] = [];
+  private readonly crowdArms: CrowdArmData[] = [];
+  private readonly crowdPhones: CrowdPhoneData[] = [];
+  private readonly crowdDummy = new THREE.Object3D();
+
   private readonly lampBaseColors: THREE.Color[] = [];
   private readonly scratchColor = new THREE.Color();
   private time = 0;
@@ -32,6 +72,7 @@ export class ArenaBuilder {
     this.buildRimCurb();
     this.buildPropsAndFencing();
     this.buildStreetLamps();
+    this.buildCheeringCrowd();
     scene.add(this.group);
   }
 
@@ -65,6 +106,9 @@ export class ArenaBuilder {
     roughCanvas.height = size;
     const rctx = roughCanvas.getContext('2d')!;
 
+    const worldToCanvasX = (wx: number) => (0.5 + wx / FLOOR_UV_SPAN) * size;
+    const worldToCanvasY = (wz: number) => (0.5 + wz / FLOOR_UV_SPAN) * size;
+
     // Base moonlit wet slate-asphalt (#283347–#334155 sheen, zero muddy black blotches)
     cctx.fillStyle = '#283347';
     cctx.fillRect(0, 0, size, size);
@@ -81,7 +125,7 @@ export class ArenaBuilder {
     };
 
     // Asphalt aggregate grain in cool slate tones
-    for (let i = 0; i < 9000; i++) {
+    for (let i = 0; i < 9500; i++) {
       const x = rand() * size;
       const y = rand() * size;
       const v = 38 + Math.floor(rand() * 24);
@@ -90,19 +134,19 @@ export class ArenaBuilder {
       cctx.fillRect(x, y, sz, sz);
     }
 
-    // Moonlit wet sheen patches (reflective low-roughness #334155–#42546e without black blotches)
-    for (let i = 0; i < 16; i++) {
-      const px = (0.14 + rand() * 0.72) * size;
-      const py = (0.14 + rand() * 0.72) * size;
-      const rx = 36 + rand() * 78;
-      const ry = 24 + rand() * 56;
+    // Moonlit wet sheen patches (reflective low-roughness puddles without muddy black blotches)
+    for (let i = 0; i < 18; i++) {
+      const px = (0.12 + rand() * 0.76) * size;
+      const py = (0.18 + rand() * 0.64) * size;
+      const rx = 34 + rand() * 76;
+      const ry = 22 + rand() * 52;
       const rot = rand() * Math.PI;
 
       cctx.save();
       cctx.translate(px, py);
       cctx.rotate(rot);
       const cg = cctx.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
-      cg.addColorStop(0, 'rgba(62, 82, 114, 0.34)');
+      cg.addColorStop(0, 'rgba(66, 88, 122, 0.34)');
       cg.addColorStop(0.65, 'rgba(51, 65, 85, 0.18)');
       cg.addColorStop(1, 'rgba(51, 65, 85, 0)');
       cctx.fillStyle = cg;
@@ -116,7 +160,7 @@ export class ArenaBuilder {
       rctx.translate(px, py);
       rctx.rotate(rot);
       const rg = rctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
-      rg.addColorStop(0, 'rgba(26, 26, 26, 0.92)');
+      rg.addColorStop(0, 'rgba(24, 24, 24, 0.92)');
       rg.addColorStop(0.68, 'rgba(54, 54, 54, 0.72)');
       rg.addColorStop(1, 'rgba(184, 184, 184, 0)');
       rctx.fillStyle = rg;
@@ -130,19 +174,17 @@ export class ArenaBuilder {
     // Soft sodium-vapor & neon-cyan perimeter light pools baked onto wet asphalt
     for (let i = 0; i < ARENA_LAMP_POSTS.length; i++) {
       const lamp = ARENA_LAMP_POSTS[i];
-      const u = 0.5 + (lamp.x / (ARENA_VISUAL_RIM_RADIUS * 2.15));
-      const v = 0.5 + (lamp.z / (ARENA_VISUAL_RIM_RADIUS * 2.15));
-      const lx = u * size;
-      const ly = v * size;
-      const poolR = size * 0.17;
+      const lx = worldToCanvasX(lamp.x * 0.92);
+      const ly = worldToCanvasY(lamp.z * 0.92);
+      const poolR = size * 0.16;
       const isWarm = i % 2 === 0;
       const lg = cctx.createRadialGradient(lx, ly, poolR * 0.08, lx, ly, poolR);
       if (isWarm) {
-        lg.addColorStop(0, 'rgba(255, 162, 76, 0.24)');
+        lg.addColorStop(0, 'rgba(255, 162, 76, 0.25)');
         lg.addColorStop(0.55, 'rgba(255, 132, 48, 0.09)');
         lg.addColorStop(1, 'rgba(255, 132, 48, 0)');
       } else {
-        lg.addColorStop(0, 'rgba(56, 224, 255, 0.2)');
+        lg.addColorStop(0, 'rgba(56, 224, 255, 0.20)');
         lg.addColorStop(0.55, 'rgba(56, 189, 248, 0.08)');
         lg.addColorStop(1, 'rgba(56, 189, 248, 0)');
       }
@@ -152,12 +194,74 @@ export class ArenaBuilder {
       cctx.fill();
     }
 
-    // Cracks radiating & branching across asphalt (subtle, no muddy black blotches)
+    // Authentic Haunted Midway street markings (NO giant circle in the middle!)
+    cctx.save();
+
+    // 1. Weathered east-west midway boulevard double-dashed amber centerline
+    cctx.strokeStyle = 'rgba(235, 158, 56, 0.24)';
+    cctx.lineWidth = 4;
+    cctx.setLineDash([24, 22]);
+    for (const zOff of [-0.35, 0.35]) {
+      cctx.beginPath();
+      cctx.moveTo(worldToCanvasX(-15.5), worldToCanvasY(zOff));
+      cctx.lineTo(worldToCanvasX(15.5), worldToCanvasY(zOff));
+      cctx.stroke();
+    }
+
+    // 2. Subtle north-south cross-alley dashed lane lines
+    cctx.strokeStyle = 'rgba(210, 222, 240, 0.14)';
+    cctx.lineWidth = 3.5;
+    cctx.setLineDash([18, 26]);
+    cctx.beginPath();
+    cctx.moveTo(worldToCanvasX(0), worldToCanvasY(-11.5));
+    cctx.lineTo(worldToCanvasX(0), worldToCanvasY(11.5));
+    cctx.stroke();
+
+    // 3. Weathered crosswalk zebra stripes at east & west midway plaza entries
+    cctx.setLineDash([]);
+    cctx.fillStyle = 'rgba(218, 226, 238, 0.16)';
+    for (const xBase of [-14.2, 11.4]) {
+      for (let s = -4; s <= 4; s++) {
+        const sx = worldToCanvasX(xBase);
+        const sy = worldToCanvasY(s * 1.45 - 0.32);
+        const sw = (2.8 / FLOOR_UV_SPAN) * size;
+        const sh = (0.64 / FLOOR_UV_SPAN) * size;
+        cctx.fillRect(sx, sy, sw, sh);
+      }
+    }
+
+    // 4. Faded crosswalk stripes at north midway entrance
+    for (let s = -3; s <= 3; s++) {
+      const sx = worldToCanvasX(s * 1.55 - 0.32);
+      const sy = worldToCanvasY(-11.2);
+      const sw = (0.64 / FLOOR_UV_SPAN) * size;
+      const sh = (2.4 / FLOOR_UV_SPAN) * size;
+      cctx.fillRect(sx, sy, sw, sh);
+    }
+
+    // 5. Non-circular dashed amber hazard lane hugging the real plaza contour
+    const innerLinePts = getArenaOutlinePoints(96, 1.05);
+    cctx.strokeStyle = 'rgba(255, 134, 52, 0.30)';
+    cctx.lineWidth = 6;
+    cctx.setLineDash([22, 16]);
+    cctx.beginPath();
+    innerLinePts.forEach((pt, idx) => {
+      const cx = worldToCanvasX(pt.x);
+      const cy = worldToCanvasY(pt.z);
+      if (idx === 0) cctx.moveTo(cx, cy);
+      else cctx.lineTo(cx, cy);
+    });
+    cctx.closePath();
+    cctx.stroke();
+    cctx.setLineDash([]);
+    cctx.restore();
+
+    // Asphalt cracks radiating & branching across the street plaza
     cctx.strokeStyle = 'rgba(12, 17, 26, 0.62)';
     cctx.lineWidth = 1.8;
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 28; i++) {
       let cx = (0.1 + rand() * 0.8) * size;
-      let cy = (0.1 + rand() * 0.8) * size;
+      let cy = (0.15 + rand() * 0.7) * size;
       let ang = rand() * Math.PI * 2;
       cctx.beginPath();
       cctx.moveTo(cx, cy);
@@ -174,58 +278,16 @@ export class ArenaBuilder {
 
     // Subtle curved knee-slide / tire skid streaks
     cctx.strokeStyle = 'rgba(15, 21, 32, 0.36)';
-    cctx.lineWidth = 5;
-    for (let i = 0; i < 14; i++) {
-      const sx = (0.2 + rand() * 0.6) * size;
-      const sy = (0.2 + rand() * 0.6) * size;
-      const r = 60 + rand() * 140;
+    cctx.lineWidth = 4.5;
+    for (let i = 0; i < 16; i++) {
+      const sx = (0.18 + rand() * 0.64) * size;
+      const sy = (0.22 + rand() * 0.56) * size;
+      const r = 55 + rand() * 130;
       const a0 = rand() * Math.PI * 2;
       cctx.beginPath();
       cctx.arc(sx, sy, r, a0, a0 + 0.45 + rand() * 0.5);
       cctx.stroke();
     }
-
-    // Faded painted Haunted Midway arena markings
-    const half = size * 0.5;
-    cctx.save();
-    cctx.translate(half, half);
-
-    // Outer dashed orange/amber midway lane ring
-    cctx.strokeStyle = 'rgba(255, 126, 46, 0.36)';
-    cctx.lineWidth = 10;
-    cctx.setLineDash([28, 18]);
-    cctx.beginPath();
-    cctx.arc(0, 0, size * 0.445, 0, Math.PI * 2);
-    cctx.stroke();
-
-    // Inner cyan-tinted weathered circle
-    cctx.setLineDash([]);
-    cctx.strokeStyle = 'rgba(56, 224, 255, 0.25)';
-    cctx.lineWidth = 6;
-    cctx.beginPath();
-    cctx.arc(0, 0, size * 0.23, 0, Math.PI * 2);
-    cctx.stroke();
-
-    // Center crossed compass lines
-    cctx.strokeStyle = 'rgba(226, 232, 240, 0.16)';
-    cctx.lineWidth = 5;
-    for (let k = 0; k < 4; k++) {
-      const a = (k * Math.PI) / 4;
-      cctx.beginPath();
-      cctx.moveTo(Math.cos(a) * 56, Math.sin(a) * 56);
-      cctx.lineTo(Math.cos(a) * 210, Math.sin(a) * 210);
-      cctx.stroke();
-    }
-
-    // Gentle edge darkening near arena curb
-    const edgeGrad = cctx.createRadialGradient(0, 0, size * 0.41, 0, 0, size * 0.5);
-    edgeGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    edgeGrad.addColorStop(1, 'rgba(10,16,28,0.28)');
-    cctx.fillStyle = edgeGrad;
-    cctx.beginPath();
-    cctx.arc(0, 0, size * 0.5, 0, Math.PI * 2);
-    cctx.fill();
-    cctx.restore();
 
     const map = this.trackTex(new THREE.CanvasTexture(colorCanvas));
     map.colorSpace = THREE.SRGBColorSpace;
@@ -332,9 +394,31 @@ export class ArenaBuilder {
   private buildAsphaltFloor(): void {
     const { map, roughnessMap } = this.createAsphaltTextures();
 
-    // Main circular playable wet-asphalt disc
-    const floorGeo = this.trackGeo(new THREE.CircleGeometry(ARENA_VISUAL_RIM_RADIUS, 64));
+    // Non-circular Haunted Midway Plaza ShapeGeometry matching getArenaOutlinePoints()
+    const outline = getArenaOutlinePoints(96, -ARENA_CURB_WIDTH);
+    const shape = new THREE.Shape();
+    for (let i = 0; i < outline.length; i++) {
+      const pt = outline[i];
+      // Negate Z because rotateX(-PI/2) maps (x, y, 0) -> (x, 0, -y)
+      if (i === 0) shape.moveTo(pt.x, -pt.z);
+      else shape.lineTo(pt.x, -pt.z);
+    }
+    shape.closePath();
+
+    const floorGeo = this.trackGeo(new THREE.ShapeGeometry(shape, 1));
     floorGeo.rotateX(-Math.PI / 2);
+
+    // Normalize UVs cleanly into [0, 1] matching worldToCanvasX/Y (flipY=true -> v = 0.5 - z/span)
+    const posAttr = floorGeo.attributes.position;
+    const uvAttr = floorGeo.attributes.uv;
+    for (let i = 0; i < posAttr.count; i++) {
+      const vx = posAttr.getX(i);
+      const vz = posAttr.getZ(i);
+      uvAttr.setXY(i, 0.5 + vx / FLOOR_UV_SPAN, 0.5 - vz / FLOOR_UV_SPAN);
+    }
+    uvAttr.needsUpdate = true;
+    floorGeo.computeVertexNormals();
+
     const floorMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map,
@@ -348,12 +432,12 @@ export class ArenaBuilder {
     floorMesh.position.y = 0;
     this.group.add(floorMesh);
 
-    // Seamless outer dark apron so perimeter fades into night fog
-    const apronGeo = this.trackGeo(new THREE.RingGeometry(ARENA_VISUAL_RIM_RADIUS - 0.1, 64, 48));
+    // Seamless outer dark ground apron (square plane under the non-circular plaza, fades into night fog)
+    const apronGeo = this.trackGeo(new THREE.PlaneGeometry(140, 140));
     apronGeo.rotateX(-Math.PI / 2);
     const apronMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x0b0d14,
+        color: 0x0b0e16,
         roughness: 0.94,
         metalness: 0.05,
       }),
@@ -365,22 +449,24 @@ export class ArenaBuilder {
   }
 
   private buildRimCurb(): void {
-    // Low glowing caution curb at ARENA_RADIUS..ARENA_VISUAL_RIM_RADIUS (never occludes south camera)
-    const curbGeo = this.trackGeo(
-      new THREE.TorusGeometry(ARENA_RADIUS + 0.35, 0.22, 10, 64),
-    );
-    curbGeo.rotateX(Math.PI / 2);
+    // Low beveled non-circular concrete/hazard curb hugging the exact plaza contour
+    const curbOutline = getArenaOutlinePoints(96, -0.35);
+    const curvePts = curbOutline.map((pt) => new THREE.Vector3(pt.x, 0.08, pt.z));
+    const curve = new THREE.CatmullRomCurve3(curvePts, true, 'catmullrom', 0.25);
+
+    const curbGeo = this.trackGeo(new THREE.TubeGeometry(curve, 128, 0.24, 8, true));
+    curbGeo.scale(1, 0.55, 1);
+
     const curbMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x2c303a,
+        color: 0x313643,
         emissive: 0xff5a1f,
-        emissiveIntensity: 0.24,
-        roughness: 0.65,
-        metalness: 0.35,
+        emissiveIntensity: 0.22,
+        roughness: 0.68,
+        metalness: 0.3,
       }),
     );
     const curb = new THREE.Mesh(curbGeo, curbMat);
-    curb.position.y = 0.06;
     curb.receiveShadow = true;
     this.group.add(curb);
   }
@@ -394,7 +480,7 @@ export class ArenaBuilder {
     const oilDrums = props.filter((p) => p.kind === 'oil_drum');
     const booths = props.filter((p) => p.kind === 'booth');
 
-    // 1. Caution-striped Jersey Barriers (InstancedMesh: 1 draw call)
+    // 1. Caution-striped Jersey Barriers along non-circular perimeter (InstancedMesh: 1 draw call)
     if (barriers.length > 0) {
       const hazardTex = this.createHazardTexture();
       const barrierGeo = this.trackGeo(new THREE.BoxGeometry(2.8, 0.95, 0.55));
@@ -418,18 +504,10 @@ export class ArenaBuilder {
       this.group.add(barrierInst);
     }
 
-    // 2. Rusted Chain-Link Fence Posts & Panels around north/east/west arc (2 draw calls)
-    const fenceSegments = 16;
-    const fencePositions: Array<{ x: number; z: number; angle: number }> = [];
-    for (let i = 0; i < fenceSegments; i++) {
-      const angle = (i / fenceSegments) * Math.PI * 2;
-      const r = ARENA_VISUAL_RIM_RADIUS + 1.55;
-      const x = Math.cos(angle) * r;
-      const z = Math.sin(angle) * r;
-      // Keep south camera wedge completely clear
-      if (z > 12.5) continue;
-      fencePositions.push({ x, z, angle });
-    }
+    // 2. Rusted Chain-Link Fence Posts & Panels along non-circular north/east/west contour (2 draw calls)
+    const southClipZ = getArenaRadiusAtAngle(Math.PI / 2) * 0.78;
+    const fenceOutline = getArenaOutlinePoints(26, -(ARENA_CURB_WIDTH + 1.55));
+    const fencePositions = fenceOutline.filter((pt) => pt.z <= southClipZ);
 
     if (fencePositions.length > 0) {
       const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.07, 0.08, 2.5, 6));
@@ -452,7 +530,7 @@ export class ArenaBuilder {
       this.group.add(postInst);
 
       const chainTex = this.createChainLinkTexture();
-      const panelGeo = this.trackGeo(new THREE.PlaneGeometry(4.2, 2.2));
+      const panelGeo = this.trackGeo(new THREE.PlaneGeometry(4.4, 2.2));
       const panelMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           map: chainTex,
@@ -466,7 +544,7 @@ export class ArenaBuilder {
       const panelInst = new THREE.InstancedMesh(panelGeo, panelMat, fencePositions.length);
       fencePositions.forEach((fp, idx) => {
         dummy.position.set(fp.x, 1.15, fp.z);
-        dummy.rotation.set(0, -fp.angle + Math.PI / 2, 0);
+        dummy.rotation.set(0, Math.atan2(fp.nx, fp.nz), 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         panelInst.setMatrixAt(idx, dummy.matrix);
@@ -564,7 +642,7 @@ export class ArenaBuilder {
       this.group.add(bodyInst);
       this.group.add(roofInst);
 
-      // Neon "MIDWAY" marquee sign mounted on the center north booth
+      // Neon "MIDWAY" marquee sign mounted flush on the center north booth
       const centerBooth = booths[1] ?? booths[0];
       const signTex = this.createMidwaySignTexture();
       const signGeo = this.trackGeo(new THREE.PlaneGeometry(5.2, 1.3));
@@ -578,7 +656,9 @@ export class ArenaBuilder {
         }),
       );
       const signMesh = new THREE.Mesh(signGeo, this.neonSignMat);
-      signMesh.position.set(centerBooth.x, 3.6, centerBooth.z + 1.72);
+      const fx = Math.sin(centerBooth.rotationY);
+      const fz = Math.cos(centerBooth.rotationY);
+      signMesh.position.set(centerBooth.x + fx * 1.72, 3.6, centerBooth.z + fz * 1.72);
       signMesh.rotation.y = centerBooth.rotationY;
       this.group.add(signMesh);
     }
@@ -667,7 +747,305 @@ export class ArenaBuilder {
   }
 
   /**
-   * Animates subtle sodium-vapor lamp & neon MIDWAY sign flicker.
+   * Builds ~92 animated haunt-guest spectators packed behind the jersey barriers & fences
+   * around the non-circular Haunted Midway Plaza using 4 InstancedMesh batches:
+   * 1) Torsos/jackets (per-instance varied nocturnal streetwear colors)
+   * 2) Heads/hair
+   * 3) Raised cheering arms
+   * 4) Occasional glowing smartphone screens / camera-flash twinkles
+   */
+  private buildCheeringCrowd(): void {
+    let seed = 4209;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    const southClipZ = getArenaRadiusAtAngle(Math.PI / 2) * 0.72;
+
+    // Two staggered rows behind the jersey barriers (front row right behind barriers, back row behind)
+    const rows = [
+      { segments: 64, inset: -(ARENA_CURB_WIDTH + 1.15), skipProb: 0.14 },
+      { segments: 58, inset: -(ARENA_CURB_WIDTH + 2.25), skipProb: 0.24 },
+    ];
+
+    const jacketPalette = [
+      0x39445a, // faded denim
+      0x6b2737, // burgundy hoodie
+      0x2f4d43, // dark pine jacket
+      0x5a4332, // leather brown
+      0x343846, // charcoal bomber
+      0x7c4a26, // autumn rust
+      0x4a3556, // nocturnal plum
+      0x2c4a5e, // slate teal
+      0x695a34, // weathered ochre
+      0x464c5c, // graphite
+    ];
+
+    const headPalette = [
+      0xc9a38b,
+      0xa87e65,
+      0xdfc0aa,
+      0x865d48,
+      0xb99178,
+      0x4f4352, // beanie/dark hood
+      0x3b4452, // cap
+    ];
+
+    const torsoColors: number[] = [];
+    const headColors: number[] = [];
+    const armColors: number[] = [];
+
+    for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+      const row = rows[rIdx];
+      const outline = getArenaOutlinePoints(row.segments, row.inset);
+
+      for (let i = 0; i < outline.length; i++) {
+        const pt = outline[i];
+        // Keep the south-center foreground completely clear so mobile portrait never has heads blocking play
+        if (pt.z > southClipZ) continue;
+        // Slight organic gaps between groups
+        if (rand() < row.skipProb) continue;
+
+        const jitterTangent = (rand() - 0.5) * 0.42;
+        const jitterNormal = (rand() - 0.5) * 0.38;
+        // Tangent vector perpendicular to inward normal
+        const tx = -pt.nz;
+        const tz = pt.nx;
+
+        const sx = pt.x + tx * jitterTangent + pt.nx * jitterNormal;
+        const sz = pt.z + tz * jitterTangent + pt.nz * jitterNormal;
+        const yaw = Math.atan2(pt.nx, pt.nz) + (rand() - 0.5) * 0.45;
+        const heightScale = 0.88 + rand() * 0.24 + (rIdx === 1 ? 0.06 : 0);
+
+        const specIdx = this.spectators.length;
+        this.spectators.push({
+          x: sx,
+          z: sz,
+          yaw,
+          heightScale,
+          phase: rand() * Math.PI * 2,
+          speed: 4.8 + rand() * 3.4,
+          bounceAmp: 0.07 + rand() * 0.09,
+          leanAmp: 0.06 + rand() * 0.07,
+        });
+
+        const jacketHex = jacketPalette[Math.floor(rand() * jacketPalette.length)];
+        const headHex = headPalette[Math.floor(rand() * headPalette.length)];
+        torsoColors.push(jacketHex);
+        headColors.push(headHex);
+
+        // Give each spectator 1 or 2 raised cheering arms
+        const armRoll = rand();
+        const hasLeft = armRoll < 0.78;
+        const hasRight = armRoll > 0.22;
+        if (hasLeft) {
+          this.crowdArms.push({
+            spectatorIdx: specIdx,
+            side: -1,
+            phaseOffset: rand() * Math.PI * 2,
+            waveSpeed: 6.2 + rand() * 3.8,
+            waveAmp: 0.28 + rand() * 0.22,
+          });
+          armColors.push(jacketHex);
+        }
+        if (hasRight) {
+          this.crowdArms.push({
+            spectatorIdx: specIdx,
+            side: 1,
+            phaseOffset: rand() * Math.PI * 2,
+            waveSpeed: 6.2 + rand() * 3.8,
+            waveAmp: 0.28 + rand() * 0.22,
+          });
+          armColors.push(jacketHex);
+        }
+
+        // ~24% of spectators hold up a glowing smartphone filming the knee-slides
+        if (rand() < 0.24) {
+          this.crowdPhones.push({
+            spectatorIdx: specIdx,
+            side: rand() < 0.5 ? -1 : 1,
+            flashPeriod: 2.6 + rand() * 5.2,
+            flashOffset: rand() * 6.0,
+          });
+        }
+      }
+    }
+
+    if (this.spectators.length === 0) return;
+
+    // 1. Crowd Torsos / Jackets (1 draw call)
+    const torsoGeo = this.trackGeo(new THREE.CylinderGeometry(0.23, 0.28, 1.02, 7));
+    const torsoMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.86,
+        metalness: 0.06,
+      }),
+    );
+    this.crowdTorsoInst = new THREE.InstancedMesh(torsoGeo, torsoMat, this.spectators.length);
+    for (let i = 0; i < this.spectators.length; i++) {
+      this.scratchColor.setHex(torsoColors[i]);
+      this.crowdTorsoInst.setColorAt(i, this.scratchColor);
+    }
+    if (this.crowdTorsoInst.instanceColor) {
+      this.crowdTorsoInst.instanceColor.needsUpdate = true;
+    }
+    this.group.add(this.crowdTorsoInst);
+
+    // 2. Crowd Heads / Hair (1 draw call)
+    const headGeo = this.trackGeo(new THREE.SphereGeometry(0.19, 7, 6));
+    const headMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.78,
+        metalness: 0.04,
+      }),
+    );
+    this.crowdHeadInst = new THREE.InstancedMesh(headGeo, headMat, this.spectators.length);
+    for (let i = 0; i < this.spectators.length; i++) {
+      this.scratchColor.setHex(headColors[i]);
+      this.crowdHeadInst.setColorAt(i, this.scratchColor);
+    }
+    if (this.crowdHeadInst.instanceColor) {
+      this.crowdHeadInst.instanceColor.needsUpdate = true;
+    }
+    this.group.add(this.crowdHeadInst);
+
+    // 3. Raised Cheering Arms (1 draw call)
+    if (this.crowdArms.length > 0) {
+      const armGeo = this.trackGeo(new THREE.CylinderGeometry(0.052, 0.064, 0.62, 5));
+      armGeo.translate(0, 0.31, 0); // Pivot at shoulder so rotation waves naturally
+      const armMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          roughness: 0.86,
+          metalness: 0.06,
+        }),
+      );
+      this.crowdArmInst = new THREE.InstancedMesh(armGeo, armMat, this.crowdArms.length);
+      for (let i = 0; i < this.crowdArms.length; i++) {
+        this.scratchColor.setHex(armColors[i]);
+        this.crowdArmInst.setColorAt(i, this.scratchColor);
+      }
+      if (this.crowdArmInst.instanceColor) {
+        this.crowdArmInst.instanceColor.needsUpdate = true;
+      }
+      this.group.add(this.crowdArmInst);
+    }
+
+    // 4. Glowing Smartphone Screens & Occasional Camera Flashbulbs (1 draw call)
+    if (this.crowdPhones.length > 0) {
+      const phoneGeo = this.trackGeo(new THREE.PlaneGeometry(0.15, 0.24));
+      const phoneMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          side: THREE.DoubleSide,
+        }),
+      );
+      this.crowdPhoneInst = new THREE.InstancedMesh(phoneGeo, phoneMat, this.crowdPhones.length);
+      this.group.add(this.crowdPhoneInst);
+    }
+
+    // Populate initial transforms
+    this.updateCheeringCrowd();
+  }
+
+  private updateCheeringCrowd(): void {
+    if (!this.crowdTorsoInst || !this.crowdHeadInst) return;
+
+    const d = this.crowdDummy;
+    const t = this.time;
+
+    // Update torsos & heads
+    for (let i = 0; i < this.spectators.length; i++) {
+      const s = this.spectators[i];
+      const bounce = Math.abs(Math.sin(t * s.speed + s.phase)) * s.bounceAmp;
+      const lean = Math.sin(t * (s.speed * 0.5) + s.phase) * s.leanAmp;
+
+      // Torso (bottom sits near y=0.35 for legs behind barrier)
+      d.position.set(s.x, 0.88 * s.heightScale + bounce, s.z);
+      d.rotation.set(0.08 + lean * 0.6, s.yaw, lean);
+      d.scale.set(1, s.heightScale, 1);
+      d.updateMatrix();
+      this.crowdTorsoInst.setMatrixAt(i, d.matrix);
+
+      // Head
+      d.position.set(s.x, 1.56 * s.heightScale + bounce * 1.1, s.z);
+      d.rotation.set(lean * 0.5, s.yaw, lean * 0.8);
+      d.scale.setScalar(s.heightScale);
+      d.updateMatrix();
+      this.crowdHeadInst.setMatrixAt(i, d.matrix);
+    }
+    this.crowdTorsoInst.instanceMatrix.needsUpdate = true;
+    this.crowdHeadInst.instanceMatrix.needsUpdate = true;
+
+    // Update raised cheering arms
+    if (this.crowdArmInst) {
+      for (let i = 0; i < this.crowdArms.length; i++) {
+        const a = this.crowdArms[i];
+        const s = this.spectators[a.spectatorIdx];
+        const bounce = Math.abs(Math.sin(t * s.speed + s.phase)) * s.bounceAmp;
+        const wave = Math.sin(t * a.waveSpeed + a.phaseOffset) * a.waveAmp;
+
+        const shoulderSide = a.side * 0.28;
+        const cosY = Math.cos(s.yaw);
+        const sinY = Math.sin(s.yaw);
+        const ax = s.x + cosY * shoulderSide;
+        const az = s.z - sinY * shoulderSide;
+
+        d.position.set(ax, 1.32 * s.heightScale + bounce * 1.15, az);
+        d.rotation.set(0.28 + Math.abs(wave) * 0.35, s.yaw, -a.side * (0.28 + wave));
+        d.scale.setScalar(s.heightScale);
+        d.updateMatrix();
+        this.crowdArmInst.setMatrixAt(i, d.matrix);
+      }
+      this.crowdArmInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // Update glowing smartphones & camera-flash twinkles
+    if (this.crowdPhoneInst) {
+      for (let i = 0; i < this.crowdPhones.length; i++) {
+        const p = this.crowdPhones[i];
+        const s = this.spectators[p.spectatorIdx];
+        const bounce = Math.abs(Math.sin(t * s.speed + s.phase)) * s.bounceAmp;
+
+        const cosY = Math.cos(s.yaw);
+        const sinY = Math.sin(s.yaw);
+        const sideOff = p.side * 0.32;
+        const fwdOff = 0.22;
+
+        const px = s.x + cosY * sideOff + sinY * fwdOff;
+        const pz = s.z - sinY * sideOff + cosY * fwdOff;
+
+        // Occasional bright white flashbulb twinkle (~70ms burst every few seconds)
+        const cycle = (t + p.flashOffset) % p.flashPeriod;
+        const isFlashing = cycle < 0.08;
+        const scale = isFlashing ? 2.1 : 1.0;
+
+        d.position.set(px, 1.88 * s.heightScale + bounce * 1.15, pz);
+        d.rotation.set(-0.12, s.yaw, Math.sin(t * 2.2 + p.flashOffset) * 0.08);
+        d.scale.setScalar(scale);
+        d.updateMatrix();
+        this.crowdPhoneInst.setMatrixAt(i, d.matrix);
+
+        if (isFlashing) {
+          this.scratchColor.setHex(0xffffff);
+        } else {
+          // Soft cool-cyan / ice-blue phone screen glow
+          this.scratchColor.setRGB(0.45, 0.78, 0.96);
+        }
+        this.crowdPhoneInst.setColorAt(i, this.scratchColor);
+      }
+      this.crowdPhoneInst.instanceMatrix.needsUpdate = true;
+      if (this.crowdPhoneInst.instanceColor) {
+        this.crowdPhoneInst.instanceColor.needsUpdate = true;
+      }
+    }
+  }
+
+  /**
+   * Animates subtle sodium-vapor lamp & neon MIDWAY sign flicker and cheering crowd motion.
    */
   public update(dt: number): void {
     this.time += dt;
@@ -691,6 +1069,8 @@ export class ArenaBuilder {
         this.lampBulbInstanced.instanceColor.needsUpdate = true;
       }
     }
+
+    this.updateCheeringCrowd();
   }
 
   public dispose(): void {
