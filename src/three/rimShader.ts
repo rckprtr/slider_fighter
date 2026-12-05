@@ -9,9 +9,9 @@ export interface FresnelRimUniforms {
 }
 
 export interface FresnelRimOptions {
-  /** Base moonlight rim color (default cool cyan #67e8f9) */
+  /** Base moonlight rim color (default cool silver-white moonlight #c8d8eb) */
   color?: number;
-  /** Secondary edge tint when sliding / surging (default spark amber #ff9e3d) */
+  /** Secondary edge tint when sliding / surging (default subtle spark-gold #ffa84c) */
   slideColor?: number;
   /** Rim light intensity multiplier */
   strength?: number;
@@ -27,10 +27,10 @@ export interface FresnelRimOptions {
  */
 export function createFresnelRimUniforms(options: FresnelRimOptions = {}): FresnelRimUniforms {
   return {
-    uRimColor: { value: new THREE.Color(options.color ?? 0x67e8f9) },
-    uRimSlideColor: { value: new THREE.Color(options.slideColor ?? 0xff9e3d) },
-    uRimStrength: { value: options.strength ?? 1.15 },
-    uRimPower: { value: options.power ?? 2.35 },
+    uRimColor: { value: new THREE.Color(options.color ?? 0xc8d8eb) },
+    uRimSlideColor: { value: new THREE.Color(options.slideColor ?? 0xffa84c) },
+    uRimStrength: { value: options.strength ?? 0.38 },
+    uRimPower: { value: options.power ?? 3.8 },
     uRimSlideMix: { value: 0 },
   };
 }
@@ -73,8 +73,8 @@ uniform float uRimSlideMix;`,
         `vec3 rimViewDir = normalize( vViewPosition );
 float rimNdotV = clamp( dot( normalize( normal ), rimViewDir ), 0.0, 1.0 );
 float rimFactor = pow( 1.0 - rimNdotV, uRimPower );
-// Gentle upward grazing lift so top/shoulder silhouettes catch overhead moonlight
-float rimUpLift = mix( 0.72, 1.15, clamp( normal.y * 0.5 + 0.5, 0.0, 1.0 ) );
+// Gentle upward grazing lift so top/shoulder silhouettes catch overhead moonlight without flooding torso
+float rimUpLift = mix( 0.65, 1.12, clamp( normal.y * 0.5 + 0.5, 0.0, 1.0 ) );
 vec3 rimCol = mix( uRimColor, uRimSlideColor, uRimSlideMix );
 outgoingLight += rimCol * ( rimFactor * uRimStrength * rimUpLift );
 #include <opaque_fragment>`,

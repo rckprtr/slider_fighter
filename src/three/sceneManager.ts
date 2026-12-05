@@ -42,9 +42,9 @@ export class SceneManager {
   private time = 0;
 
   // Reusable scratch vectors (zero per-frame allocations)
-  private readonly desiredPos = new THREE.Vector3(0, CAMERA_BASE_HEIGHT, CAMERA_BASE_Z_OFFSET);
-  private readonly desiredLook = new THREE.Vector3(0, 0.8, 0);
-  private readonly currentLook = new THREE.Vector3(0, 0.8, 0);
+  private readonly desiredPos = new THREE.Vector3(0, CAMERA_BASE_HEIGHT * 0.76, CAMERA_BASE_Z_OFFSET * 0.76);
+  private readonly desiredLook = new THREE.Vector3(0, 0.9, 0);
+  private readonly currentLook = new THREE.Vector3(0, 0.9, 0);
   private readonly shakeOffset = new THREE.Vector3();
 
   private readonly onResizeBound: () => void;
@@ -70,8 +70,8 @@ export class SceneManager {
       0.5,
       140,
     );
-    this.camera.position.set(0, CAMERA_BASE_HEIGHT, CAMERA_BASE_Z_OFFSET);
-    this.camera.lookAt(0, 0.8, 0);
+    this.camera.position.set(0, CAMERA_BASE_HEIGHT * 0.76, CAMERA_BASE_Z_OFFSET * 0.76);
+    this.camera.lookAt(0, 0.9, 0);
 
     // WebGL2 Renderer with ACESFilmic & PCFSoftShadowMap
     this.renderer = new THREE.WebGLRenderer({
@@ -82,7 +82,7 @@ export class SceneManager {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.32;
+    this.renderer.toneMappingExposure = 1.24;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setPixelRatio(this.computeDpr(options.quality));
@@ -100,14 +100,14 @@ export class SceneManager {
     this.pmremGenerator.compileEquirectangularShader();
     this.envRT = this.buildProceduralEnvironment();
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.96;
+    this.scene.environmentIntensity = 0.86;
 
-    // 1. Hemisphere sky-to-asphalt nocturnal bounce (lifts dark Tactical Macabre & boss silhouettes)
-    const hemiLight = new THREE.HemisphereLight(0x7ca2dc, 0x2c3446, 1.28);
+    // 1. Hemisphere sky-to-asphalt nocturnal bounce (moody night sky, keeps black clothes rich dark)
+    const hemiLight = new THREE.HemisphereLight(0x7090c4, 0x222836, 1.05);
     this.scene.add(hemiLight);
 
     // 2. Player-tracking 1024x1024 soft shadow key light (warm moon/midway overhead)
-    this.dirLight = new THREE.DirectionalLight(0xffebd6, 2.2);
+    this.dirLight = new THREE.DirectionalLight(0xfff0dc, 2.1);
     this.dirLight.position.set(11, 24, 10);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(1024, 1024);
@@ -123,20 +123,20 @@ export class SceneManager {
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
-    // 2b. Player-tracking overhead streetlamp pool (illuminates moody wet-asphalt halo under/around hero)
-    this.heroPoolLight = new THREE.SpotLight(0xd8ecff, 5.2, 18, Math.PI * 0.27, 0.85, 1.35);
+    // 2b. Player-tracking overhead streetlamp pool (subtle moody wet-asphalt separation halo)
+    this.heroPoolLight = new THREE.SpotLight(0xcbd8ec, 3.6, 16, Math.PI * 0.25, 0.88, 1.45);
     this.heroPoolLight.position.set(-1.4, 7.2, -1.8);
     this.heroPoolLight.castShadow = false;
     this.scene.add(this.heroPoolLight);
     this.scene.add(this.heroPoolLight.target);
 
     // 3. Warm sodium-vapor & crimson carnival rim light (northwest)
-    this.sodiumRimLight = new THREE.DirectionalLight(0xff9244, 1.35);
+    this.sodiumRimLight = new THREE.DirectionalLight(0xff9244, 1.15);
     this.sodiumRimLight.position.set(-16, 9, -14);
     this.scene.add(this.sodiumRimLight);
 
-    // 4. Cool neon cyan / moonlight counter rim light (northeast)
-    this.cyanRimLight = new THREE.DirectionalLight(0x56e4ff, 1.15);
+    // 4. Cool silver-moonlight counter rim light (northeast)
+    this.cyanRimLight = new THREE.DirectionalLight(0x9bb8d8, 0.88);
     this.cyanRimLight.position.set(18, 8, -12);
     this.scene.add(this.cyanRimLight);
 
@@ -267,47 +267,49 @@ export class SceneManager {
   ): void {
     this.time += dt;
 
-    // Portrait scale pulls camera back & elevates pitch to show full circular arena above thumb zone
+    // Portrait scale balances mobile framing while zoomed ~23-24% closer on both desktop & portrait
     const portraitScale = this.isPortrait ? 1.24 : 1.0;
-    const portraitLookBiasZ = this.isPortrait ? CAMERA_PORTRAIT_LOOK_Z_BIAS : 0;
+    const playZoom = this.isPortrait ? 0.77 : 0.76;
+    const portraitLookBiasZ = this.isPortrait ? CAMERA_PORTRAIT_LOOK_Z_BIAS * 0.85 : 0;
 
     if (this.mode === 'title') {
       const orbitAngle = this.time * 0.24;
-      const orbitR = 17.5 * portraitScale;
+      const orbitR = 14.5 * portraitScale;
       this.desiredPos.set(
         Math.sin(orbitAngle) * orbitR,
-        (13.5 + Math.sin(this.time * 0.5) * 0.8) * portraitScale,
+        (11.2 + Math.sin(this.time * 0.5) * 0.65) * portraitScale,
         Math.cos(orbitAngle) * orbitR,
       );
       this.desiredLook.set(0, 1.1, 0);
     } else if (this.mode === 'boss_intro') {
       this.desiredPos.set(
         bossX * 0.55,
-        10.5 * portraitScale,
-        bossZ + 11.8 * portraitScale,
+        9.4 * portraitScale,
+        bossZ + 10.6 * portraitScale,
       );
       this.desiredLook.set(bossX, 1.8, bossZ);
     } else if (this.mode === 'victory') {
       const orbitAngle = this.time * 0.55;
-      const orbitR = 11.5 * portraitScale;
+      const orbitR = 9.6 * portraitScale;
       this.desiredPos.set(
         targetX + Math.sin(orbitAngle) * orbitR,
-        8.6 * portraitScale,
+        7.4 * portraitScale,
         targetZ + Math.cos(orbitAngle) * orbitR,
       );
       this.desiredLook.set(targetX, 1.2, targetZ);
     } else {
-      // Active chase cam ('play')
-      const followFactor = this.isPortrait ? 0.52 : 0.62;
+      // Active chase cam ('play') — pulled ~23-24% closer for bold hero & spark readability
+      const followFactor = this.isPortrait ? 0.64 : 0.74;
+      const lookFactor = this.isPortrait ? 0.78 : 0.84;
       this.desiredPos.set(
         targetX * followFactor,
-        CAMERA_BASE_HEIGHT * portraitScale,
-        targetZ * followFactor + CAMERA_BASE_Z_OFFSET * portraitScale,
+        CAMERA_BASE_HEIGHT * portraitScale * playZoom,
+        targetZ * followFactor + CAMERA_BASE_Z_OFFSET * portraitScale * playZoom,
       );
       this.desiredLook.set(
-        targetX * 0.72,
-        0.7,
-        targetZ * 0.72 + portraitLookBiasZ,
+        targetX * lookFactor,
+        0.9,
+        targetZ * lookFactor + portraitLookBiasZ,
       );
     }
 
@@ -339,7 +341,7 @@ export class SceneManager {
     this.heroPoolLight.position.set(targetX - 1.35, 7.2, targetZ - 1.75);
 
     // Subtle haunted sodium flicker
-    this.sodiumRimLight.intensity = 1.3 + Math.sin(this.time * 7.3) * 0.08 + Math.sin(this.time * 19.1) * 0.04;
+    this.sodiumRimLight.intensity = 1.12 + Math.sin(this.time * 7.3) * 0.07 + Math.sin(this.time * 19.1) * 0.03;
   }
 
   public render(): void {

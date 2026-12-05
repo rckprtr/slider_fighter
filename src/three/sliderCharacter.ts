@@ -148,9 +148,9 @@ function createTacticalVestTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Creates the 1-draw-call Tactical Ground Halo Ring ShaderMaterial.
- * Glows cool moonlight cyan while sprinting, blazes spark-orange/white when sliding,
- * and pulses outward on gear tier unlock so the player's eye never loses the hero.
+ * Creates a sleek, understated 1-draw-call Ground Halo Ring ShaderMaterial.
+ * Thin silver-smoke ring while running, warm ember ring when sliding,
+ * and subtle pulse on gear unlock — aids tracking without looking sci-fi.
  */
 function createGroundHaloMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -163,9 +163,9 @@ function createGroundHaloMaterial(): THREE.ShaderMaterial {
       uSlideMix: { value: 0 },
       uHotTier: { value: 0 },
       uGearPulse: { value: 0 },
-      uSprintColor: { value: new THREE.Color(0x38e0ff) },
+      uSprintColor: { value: new THREE.Color(0x9aa8bc) },
       uSlideColor: { value: new THREE.Color(0xff7a1f) },
-      uWhiteHotColor: { value: new THREE.Color(0xfff2cc) },
+      uWhiteHotColor: { value: new THREE.Color(0xffe4b5) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -189,34 +189,27 @@ function createGroundHaloMaterial(): THREE.ShaderMaterial {
         float r = length(p);
         if (r > 1.0) discard;
 
-        float angle = atan(p.y, p.x);
-
-        // Primary tactical ring (expands slightly when sliding)
-        float ringRadius = mix(0.62, 0.72, uSlideMix);
-        float ringWidth = mix(0.055, 0.085, uSlideMix);
+        // Sleek, thin ring (expands slightly when sliding)
+        float ringRadius = mix(0.64, 0.74, uSlideMix);
+        float ringWidth = mix(0.022, 0.038, uSlideMix);
         float mainRing = smoothstep(ringWidth, 0.0, abs(r - ringRadius));
 
-        // 4 subtle rotating tactical arc notches around the perimeter
-        float rotAngle = angle + uTime * mix(1.2, 4.2, uSlideMix);
-        float ticks = smoothstep(0.55, 0.92, cos(rotAngle * 4.0));
-        float outerArc = smoothstep(0.032, 0.0, abs(r - (ringRadius + 0.13))) * ticks * 0.75;
-
-        // Soft inner floor glow pool so hero feet sit on crisp contrast
-        float innerGlow = exp(-r * r * 3.6) * mix(0.22, 0.44, uSlideMix);
+        // Whisper-subtle inner ember pool only during active slides
+        float innerGlow = exp(-r * r * 4.6) * mix(0.04, 0.22, uSlideMix);
 
         // Expanding gear-upgrade celebration pulse ring
-        float pulseRadius = 0.25 + (1.0 - uGearPulse) * 0.72;
-        float pulseRing = smoothstep(0.08, 0.0, abs(r - pulseRadius)) * uGearPulse * 1.45;
+        float pulseRadius = 0.28 + (1.0 - uGearPulse) * 0.68;
+        float pulseRing = smoothstep(0.055, 0.0, abs(r - pulseRadius)) * uGearPulse * 1.1;
 
-        // Color blend: cool cyan sprinting -> spark orange / white-hot sliding
-        vec3 slideCol = mix(uSlideColor, uWhiteHotColor, uHotTier * 0.65);
+        // Color blend: understated silver-smoke running -> warm ember sliding
+        vec3 slideCol = mix(uSlideColor, uWhiteHotColor, uHotTier * 0.55);
         vec3 baseCol = mix(uSprintColor, slideCol, uSlideMix);
-        vec3 finalCol = mix(baseCol, uWhiteHotColor, clamp(pulseRing * 0.7, 0.0, 1.0));
+        vec3 finalCol = mix(baseCol, uWhiteHotColor, clamp(pulseRing * 0.65, 0.0, 1.0));
 
-        float alpha = clamp(mainRing * mix(0.58, 0.92, uSlideMix) + outerArc + innerGlow + pulseRing, 0.0, 1.0);
+        float alpha = clamp(mainRing * mix(0.28, 0.64, uSlideMix) + innerGlow + pulseRing, 0.0, 1.0);
         // Smooth edge feather
         alpha *= smoothstep(1.0, 0.86, r);
-        gl_FragColor = vec4(finalCol, alpha * 0.85);
+        gl_FragColor = vec4(finalCol, alpha * 0.68);
       }
     `,
   });
@@ -304,12 +297,12 @@ export class SliderCharacter {
     this.root.add(this.rig);
     this.root.add(this.glbPivot);
 
-    // Shared Fresnel rim uniforms: cool moonlight cyan (#67e8f9) -> warm spark-amber (#ff9e3d) on slide
+    // Shared Fresnel rim uniforms: tight, subtle cool silver-white moonlight (#c8d8eb) -> warm spark-gold (#ffa84c) on slide
     this.heroRimUniforms = createFresnelRimUniforms({
-      color: 0x67e8f9,
-      slideColor: 0xff9e3d,
-      strength: 1.25,
-      power: 2.25,
+      color: 0xc8d8eb,
+      slideColor: 0xffa84c,
+      strength: 0.38,
+      power: 3.8,
     });
 
     const faceTex = this.trackTex(createSliderFaceTexture());
@@ -318,33 +311,33 @@ export class SliderCharacter {
     this.torsoMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: vestTex,
-        roughness: 0.64,
-        metalness: 0.26,
+        color: 0x16181e,
+        roughness: 0.82,
+        metalness: 0.12,
       }),
     );
     applyFresnelRim(this.torsoMat, { sharedUniforms: this.heroRimUniforms });
 
     this.limbMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x2c3344,
-        roughness: 0.72,
-        metalness: 0.18,
+        color: 0x0d0e12,
+        roughness: 0.86,
+        metalness: 0.08,
       }),
     );
     applyFresnelRim(this.limbMat, { sharedUniforms: this.heroRimUniforms });
 
-    // Single-material head (1 draw call) with luminous skeletal/respirator mask
+    // Single-material head (1 draw call) — crisp white/black face paint without rim wash
     const faceMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: faceTex,
         emissiveMap: faceTex,
-        emissive: new THREE.Color(0x9a6b48),
-        emissiveIntensity: 0.78,
-        roughness: 0.46,
-        metalness: 0.15,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.14,
+        roughness: 0.55,
+        metalness: 0.05,
       }),
     );
-    applyFresnelRim(faceMat, { sharedUniforms: this.heroRimUniforms });
 
     // Torso (sole shadow caster on procedural hero rig -> 1 shadow draw call)
     const torsoGeo = this.trackGeo(new THREE.BoxGeometry(0.68, 0.78, 0.42));
@@ -464,8 +457,8 @@ export class SliderCharacter {
     this.magnesiumRigMesh.visible = false;
     this.torsoPivot.add(this.magnesiumRigMesh);
 
-    // Tactical Ground Halo Ring (Y = 0.03, additive, 1 draw call)
-    const haloGeo = this.trackGeo(new THREE.PlaneGeometry(2.75, 2.75));
+    // Sleek Ground Halo Ring (Y = 0.03, additive, 1 draw call)
+    const haloGeo = this.trackGeo(new THREE.PlaneGeometry(2.35, 2.35));
     haloGeo.rotateX(-Math.PI / 2);
     this.groundHaloMat = this.trackMat(createGroundHaloMaterial());
     this.groundHalo = new THREE.Mesh(haloGeo, this.groundHaloMat);
@@ -556,11 +549,6 @@ export class SliderCharacter {
         processedMats.add(m);
         const key = `${m.name} ${meshName}`.toLowerCase();
 
-        // Inject moonlight cyan + slide spark-amber Fresnel rim onto suit/armor/face materials
-        if (!key.includes('spark')) {
-          applyFresnelRim(m, { sharedUniforms: this.heroRimUniforms });
-        }
-
         if (key.includes('knee') || key.includes('uhmw')) {
           this.glbGear.kneeMats.push(m);
         } else if (key.includes('clacker') || key.includes('steel') || key.includes('boot')) {
@@ -570,13 +558,16 @@ export class SliderCharacter {
         } else if (key.includes('trim') || key.includes('reflective')) {
           this.glbGear.trimMats.push(m);
         } else if (key.includes('skull') || key.includes('face') || key.includes('head')) {
-          // Subtle self-illumination lift so skull mask & predator eyes stay unmistakable at night
-          if (m.emissiveIntensity < 0.25) {
-            m.emissive.setHex(0x6b5b4e);
-            m.emissiveIntensity = 0.28;
+          // Keep KISS-style stark white corpsepaint & black eye markings crisp and unwashed!
+          if (m.map) {
+            m.emissiveMap = m.map;
+            m.emissive.setHex(0xffffff);
+            m.emissiveIntensity = 0.16;
           }
           this.glbGear.faceMats.push(m);
         } else {
+          // Simple dark black rock clothes: subtle tight silver-white moonlight rim only on silhouette
+          applyFresnelRim(m, { sharedUniforms: this.heroRimUniforms });
           this.glbGear.suitMats.push(m);
         }
       }
@@ -729,22 +720,23 @@ export class SliderCharacter {
       for (const m of this.glbGear.kneeMats) {
         if (hasTitanium) {
           m.color.setHex(0xfff5cc);
-          m.emissive.setHex(0xfacc15);
-          m.emissiveIntensity = 0.95;
-          m.metalness = 0.95;
-          m.roughness = 0.14;
+          m.emissive.setHex(0xd97706);
+          m.emissiveIntensity = 0.35;
+          m.metalness = 0.94;
+          m.roughness = 0.16;
         } else if (hasUhmw) {
           m.color.setHex(0xf8fafc);
-          m.emissive.setHex(0x38bdf8);
-          m.emissiveIntensity = 0.24;
-          m.metalness = 0.25;
-          m.roughness = 0.24;
-        } else {
-          m.color.setHex(0x333c4d);
           m.emissive.setHex(0x000000);
           m.emissiveIntensity = 0;
-          m.metalness = 0.25;
-          m.roughness = 0.6;
+          m.metalness = 0.16;
+          m.roughness = 0.24;
+        } else {
+          // Crisp white matte UHMW knee caps from the start so they pop against dark black pants
+          m.color.setHex(0xe8ecf2);
+          m.emissive.setHex(0x000000);
+          m.emissiveIntensity = 0;
+          m.metalness = 0.1;
+          m.roughness = 0.36;
         }
       }
 
@@ -752,50 +744,52 @@ export class SliderCharacter {
       for (const m of this.glbGear.clackerMats) {
         if (hasBoots) {
           m.color.setHex(0xe2e8f0);
-          m.emissive.setHex(0xfb923c);
-          m.emissiveIntensity = 0.48;
+          m.emissive.setHex(0x7c2d12);
+          m.emissiveIntensity = 0.22;
           m.metalness = 0.95;
           m.roughness = 0.16;
         } else if (hasClackers) {
-          m.color.setHex(0x7dd3fc);
-          m.emissive.setHex(0x0ea5e9);
-          m.emissiveIntensity = 0.58;
-          m.metalness = 0.92;
-          m.roughness = 0.2;
-        } else {
-          m.color.setHex(0x475569);
+          m.color.setHex(0xdbe4ef);
           m.emissive.setHex(0x000000);
           m.emissiveIntensity = 0;
-          m.metalness = 0.78;
-          m.roughness = 0.42;
+          m.metalness = 0.92;
+          m.roughness = 0.18;
+        } else {
+          // Brushed silver-steel conduit clackers from the start
+          m.color.setHex(0xb8c2cf);
+          m.emissive.setHex(0x000000);
+          m.emissiveIntensity = 0;
+          m.metalness = 0.86;
+          m.roughness = 0.28;
         }
       }
 
       // Tier 4 (gloves_ferro) -> Tier 6 (rig_magnesium) on Gear_Sparks_Emissive
+      // Dark flint when idle; blazing hot orange/white during active slides or Tier 4-6 upgrades
       for (const m of this.glbGear.sparkMats) {
         if (hasMagnesium) {
           m.color.setHex(0xfff7ed);
           m.emissive.setHex(0xff5a1f);
-          m.emissiveIntensity = 2.2;
+          m.emissiveIntensity = 1.6;
         } else if (hasFerro) {
           m.color.setHex(0xff9234);
           m.emissive.setHex(0xff5500);
-          m.emissiveIntensity = 1.45;
+          m.emissiveIntensity = 0.95;
         } else {
-          m.color.setHex(0xff7a1f);
-          m.emissive.setHex(0xff6a1a);
-          m.emissiveIntensity = 0.35;
+          m.color.setHex(0x262830);
+          m.emissive.setHex(0x000000);
+          m.emissiveIntensity = 0;
         }
       }
 
-      // Trim_Reflective catches Tier 6 Magnesium Pyro aura glow
+      // Trim_Reflective stays understated dark silver/gunmetal (0 emission normally, warm ember at Tier 6)
       for (const m of this.glbGear.trimMats) {
         if (hasMagnesium) {
           m.emissive.setHex(0xff6a1a);
-          m.emissiveIntensity = 0.65;
+          m.emissiveIntensity = 0.35;
         } else {
-          m.emissive.setHex(0x38bdf8);
-          m.emissiveIntensity = 0.28;
+          m.emissive.setHex(0x000000);
+          m.emissiveIntensity = 0;
         }
       }
     }
@@ -829,14 +823,14 @@ export class SliderCharacter {
     const tierCount = state.unlockedGear.length;
     const isHotTier = tierCount >= 5 ? 1 : 0;
 
-    // Update Fresnel rim-light uniforms (moonlight cyan -> spark-amber edge tint on slide)
+    // Update Fresnel rim-light uniforms (subtle silver-white moonlight -> warm spark-gold edge on slide)
     this.heroRimUniforms.uRimSlideMix.value = this.slideBlend;
     this.heroRimUniforms.uRimStrength.value =
-      1.2 + this.slideBlend * 0.55 + (tierCount >= 6 ? 0.25 : 0);
+      0.38 + this.slideBlend * 0.17 + (tierCount >= 6 ? 0.08 : 0);
     if (tierCount >= 6) {
       this.heroRimUniforms.uRimSlideColor.value.setHex(0xffd27d);
     } else {
-      this.heroRimUniforms.uRimSlideColor.value.setHex(0xff9e3d);
+      this.heroRimUniforms.uRimSlideColor.value.setHex(0xffa84c);
     }
 
     // Update Tactical Ground Halo Ring (1 draw call)
@@ -913,21 +907,28 @@ export class SliderCharacter {
       Math.min(1, dt * 12),
     );
 
-    // Dynamic spark-emissive surge on Gear_Sparks_Emissive while knee-sliding
+    // Dynamic spark-emissive surge on Gear_Sparks_Emissive: dark flint when idle, blazing hot orange/white when sliding or Tier 4-6
     const tierCount = state.unlockedGear.length;
-    const baseSparkEmissive = tierCount >= 6 ? 2.2 : tierCount >= 4 ? 1.45 : 0.35;
+    const baseSparkEmissive = tierCount >= 6 ? 1.6 : tierCount >= 4 ? 0.95 : 0;
+    const isHotSpark = this.slideBlend > 0.05 || tierCount >= 4;
     for (const m of this.glbGear.sparkMats) {
-      m.emissiveIntensity = baseSparkEmissive + this.slideBlend * (tierCount >= 5 ? 1.4 : 0.95);
+      if (isHotSpark) {
+        m.emissive.setHex(tierCount >= 5 ? 0xffd27d : 0xff6a1a);
+        m.emissiveIntensity = baseSparkEmissive + this.slideBlend * (tierCount >= 5 ? 2.4 : 2.1);
+      } else {
+        m.emissive.setHex(0x000000);
+        m.emissiveIntensity = 0;
+      }
     }
 
-    // Invulnerability / stun emissive feedback on GLB suit materials
+    // Subtle invulnerability / stun feedback on GLB suit materials (never flood the dark black clothes bright red/cyan)
     for (const m of this.glbGear.suitMats) {
       if (state.stunned) {
-        m.emissive.setHex(0x22d3ee);
-        m.emissiveIntensity = 0.45 + Math.sin(this.animPhase * 6) * 0.35;
+        m.emissive.setHex(0x38bdf8);
+        m.emissiveIntensity = 0.12 + Math.abs(Math.sin(this.animPhase * 6)) * 0.14;
       } else if (state.invulnFlash) {
-        m.emissive.setHex(0xf43f5e);
-        m.emissiveIntensity = 0.65;
+        m.emissive.setHex(0x991b1b);
+        m.emissiveIntensity = 0.14;
       } else {
         m.emissive.setHex(0x000000);
         m.emissiveIntensity = 0;
@@ -979,13 +980,13 @@ export class SliderCharacter {
     this.armLPivot.rotation.z = THREE.MathUtils.lerp(0.1, 0.62, this.slideBlend);
     this.armRPivot.rotation.z = THREE.MathUtils.lerp(-0.1, -0.62, this.slideBlend);
 
-    // Invulnerability / stun visual feedback
+    // Subtle invulnerability / stun visual feedback
     if (state.stunned) {
-      this.torsoMat.emissive.setHex(0x22d3ee);
-      this.torsoMat.emissiveIntensity = 0.45 + Math.sin(this.animPhase * 6) * 0.35;
+      this.torsoMat.emissive.setHex(0x38bdf8);
+      this.torsoMat.emissiveIntensity = 0.12 + Math.abs(Math.sin(this.animPhase * 6)) * 0.14;
     } else if (state.invulnFlash) {
-      this.torsoMat.emissive.setHex(0xf43f5e);
-      this.torsoMat.emissiveIntensity = 0.65;
+      this.torsoMat.emissive.setHex(0x991b1b);
+      this.torsoMat.emissiveIntensity = 0.14;
     } else {
       this.torsoMat.emissive.setHex(0x000000);
       this.torsoMat.emissiveIntensity = 0;
