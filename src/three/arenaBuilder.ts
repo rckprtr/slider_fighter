@@ -11,6 +11,9 @@ interface SpectatorData {
   x: number;
   z: number;
   yaw: number;
+  angle: number;
+  baseElev: number;
+  rowIdx: number;
   heightScale: number;
   phase: number;
   speed: number;
@@ -51,6 +54,7 @@ export class ArenaBuilder {
   private lampBulbInstanced: THREE.InstancedMesh | null = null;
   private lampConeInstanced: THREE.InstancedMesh | null = null;
   private neonSignMat: THREE.MeshStandardMaterial | null = null;
+  private midwayGlowMat: THREE.MeshBasicMaterial | null = null;
 
   // Animated cheering crowd (4 InstancedMesh draw calls total)
   private crowdTorsoInst: THREE.InstancedMesh | null = null;
@@ -191,6 +195,22 @@ export class ArenaBuilder {
       cctx.fillStyle = lg;
       cctx.beginPath();
       cctx.arc(lx, ly, poolR, 0, Math.PI * 2);
+      cctx.fill();
+    }
+
+    // Subtle spooky "MIDWAY" purple/magenta + warm amber bounce glow on the far north wet asphalt
+    {
+      const nx = worldToCanvasX(0);
+      const ny = worldToCanvasY(-15.2);
+      const glowR = size * 0.24;
+      const mg = cctx.createRadialGradient(nx, ny, glowR * 0.06, nx, ny, glowR);
+      mg.addColorStop(0, 'rgba(217, 70, 239, 0.22)');
+      mg.addColorStop(0.38, 'rgba(168, 85, 247, 0.14)');
+      mg.addColorStop(0.72, 'rgba(255, 118, 42, 0.07)');
+      mg.addColorStop(1, 'rgba(168, 85, 247, 0)');
+      cctx.fillStyle = mg;
+      cctx.beginPath();
+      cctx.arc(nx, ny, glowR, 0, Math.PI * 2);
       cctx.fill();
     }
 
@@ -369,22 +389,67 @@ export class ArenaBuilder {
     canvas.height = 128;
     const ctx = canvas.getContext('2d')!;
 
-    ctx.fillStyle = '#0e0a12';
+    // Deep haunted violet-black backing with subtle magenta-amber center wash
+    const bg = ctx.createRadialGradient(256, 64, 16, 256, 64, 260);
+    bg.addColorStop(0, '#2a1036');
+    bg.addColorStop(0.65, '#170a22');
+    bg.addColorStop(1, '#0b0712');
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, 512, 128);
 
-    // Neon crimson border
-    ctx.strokeStyle = '#f43f5e';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(8, 8, 496, 112);
+    // Outer spooky purple-magenta neon tube border + inner crimson trim
+    ctx.save();
+    ctx.shadowColor = '#d946ef';
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = '#c026d3';
+    ctx.lineWidth = 7;
+    ctx.strokeRect(7, 7, 498, 114);
+    ctx.shadowColor = '#f43f5e';
+    ctx.shadowBlur = 10;
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(14, 14, 484, 100);
+    ctx.restore();
 
-    // Glowing MIDWAY text
+    // Glowing MIDWAY text (warm amber core + magenta-orange haunt aura)
     ctx.font = '900 72px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = '#ff6a1a';
-    ctx.shadowBlur = 18;
-    ctx.fillStyle = '#ffb36b';
+    ctx.shadowColor = '#d946ef';
+    ctx.shadowBlur = 24;
+    ctx.fillStyle = '#ff9d52';
     ctx.fillText('MIDWAY', 256, 68);
+    ctx.shadowColor = '#ff6a1a';
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = '#ffd099';
+    ctx.fillText('MIDWAY', 256, 68);
+
+    const tex = this.trackTex(new THREE.CanvasTexture(canvas));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createMidwayBackdropGlowTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 256, 128);
+
+    // Soft spooky purple/magenta atmospheric halo with warm amber-crimson core
+    ctx.save();
+    ctx.translate(128, 68);
+    ctx.scale(1.65, 0.88);
+    const grad = ctx.createRadialGradient(0, 0, 6, 0, 0, 74);
+    grad.addColorStop(0, 'rgba(255, 136, 56, 0.55)');
+    grad.addColorStop(0.28, 'rgba(217, 70, 239, 0.52)');
+    grad.addColorStop(0.62, 'rgba(139, 92, 246, 0.24)');
+    grad.addColorStop(1, 'rgba(109, 40, 217, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 74, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 
     const tex = this.trackTex(new THREE.CanvasTexture(canvas));
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -599,12 +664,14 @@ export class ArenaBuilder {
       this.group.add(drumInst);
     }
 
-    // 5. Haunted Ghost Town / Carnival Booth Silhouettes (3 draw calls: bodies, roofs, neon sign)
+    // 5. Haunted Ghost Town / Carnival Booth Silhouettes (4 draw calls: bodies, roofs, neon sign, backdrop glow)
     if (booths.length > 0) {
       const bodyGeo = this.trackGeo(new THREE.BoxGeometry(5.6, 4.2, 3.2));
       const bodyMat = this.trackMat(
         new THREE.MeshStandardMaterial({
-          color: 0x2a2538,
+          color: 0x2a223a,
+          emissive: 0x260c3c,
+          emissiveIntensity: 0.55,
           roughness: 0.84,
           metalness: 0.1,
         }),
@@ -615,9 +682,9 @@ export class ArenaBuilder {
       roofGeo.rotateY(Math.PI / 4);
       const roofMat = this.trackMat(
         new THREE.MeshStandardMaterial({
-          color: 0x3b1824,
-          emissive: 0x260812,
-          emissiveIntensity: 0.5,
+          color: 0x42182d,
+          emissive: 0x3b0c28,
+          emissiveIntensity: 0.72,
           roughness: 0.82,
           metalness: 0.1,
         }),
@@ -645,22 +712,40 @@ export class ArenaBuilder {
       // Neon "MIDWAY" marquee sign mounted flush on the center north booth
       const centerBooth = booths[1] ?? booths[0];
       const signTex = this.createMidwaySignTexture();
-      const signGeo = this.trackGeo(new THREE.PlaneGeometry(5.2, 1.3));
+      const signGeo = this.trackGeo(new THREE.PlaneGeometry(5.4, 1.35));
       this.neonSignMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           map: signTex,
           emissiveMap: signTex,
-          emissive: new THREE.Color(0xff9b54),
-          emissiveIntensity: 1.4,
-          roughness: 0.4,
+          emissive: new THREE.Color(0xe879f9),
+          emissiveIntensity: 1.5,
+          roughness: 0.38,
         }),
       );
       const signMesh = new THREE.Mesh(signGeo, this.neonSignMat);
       const fx = Math.sin(centerBooth.rotationY);
       const fz = Math.cos(centerBooth.rotationY);
-      signMesh.position.set(centerBooth.x + fx * 1.72, 3.6, centerBooth.z + fz * 1.72);
+      signMesh.position.set(centerBooth.x + fx * 1.72, 3.65, centerBooth.z + fz * 1.72);
       signMesh.rotation.y = centerBooth.rotationY;
       this.group.add(signMesh);
+
+      // Subtle spooky purple/magenta + warm amber atmospheric backdrop halo behind north crowd
+      const glowTex = this.createMidwayBackdropGlowTexture();
+      const glowGeo = this.trackGeo(new THREE.PlaneGeometry(24, 9.5));
+      this.midwayGlowMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: glowTex,
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        }),
+      );
+      const glowMesh = new THREE.Mesh(glowGeo, this.midwayGlowMat);
+      glowMesh.position.set(centerBooth.x + fx * 1.5, 4.1, centerBooth.z + fz * 1.5);
+      glowMesh.rotation.y = centerBooth.rotationY;
+      this.group.add(glowMesh);
     }
   }
 
@@ -747,12 +832,13 @@ export class ArenaBuilder {
   }
 
   /**
-   * Builds ~92 animated haunt-guest spectators packed behind the jersey barriers & fences
-   * around the non-circular Haunted Midway Plaza using 4 InstancedMesh batches:
-   * 1) Torsos/jackets (per-instance varied nocturnal streetwear colors)
-   * 2) Heads/hair
+   * Builds ~275–295 animated haunt-guest spectators packed in 4 staggered/tiered rows
+   * behind the jersey barriers & fences around the non-circular Haunted Midway Plaza
+   * using the exact same 4 InstancedMesh batches (0 extra draw calls):
+   * 1) Torsos/jackets (per-instance varied autumn/haunt-night streetwear colors)
+   * 2) Heads/hair/beanies
    * 3) Raised cheering arms
-   * 4) Occasional glowing smartphone screens / camera-flash twinkles
+   * 4) Glowing smartphone screens & frequent camera-flash twinkles
    */
   private buildCheeringCrowd(): void {
     let seed = 4209;
@@ -761,25 +847,59 @@ export class ArenaBuilder {
       return (seed - 1) / 2147483646;
     };
 
-    const southClipZ = getArenaRadiusAtAngle(Math.PI / 2) * 0.72;
+    const southRadius = getArenaRadiusAtAngle(Math.PI / 2);
 
-    // Two staggered rows behind the jersey barriers (front row right behind barriers, back row behind)
+    // 4 staggered & tiered rows (front row leaning against barriers; rows 2–4 elevated like sidewalks & bleachers)
     const rows = [
-      { segments: 64, inset: -(ARENA_CURB_WIDTH + 1.15), skipProb: 0.14 },
-      { segments: 58, inset: -(ARENA_CURB_WIDTH + 2.25), skipProb: 0.24 },
+      {
+        segments: 124,
+        inset: -(ARENA_CURB_WIDTH + 0.92),
+        skipProb: 0.06,
+        baseElev: 0.0,
+        heightBoost: 0.0,
+        southClipZ: southRadius * 0.72,
+      },
+      {
+        segments: 128,
+        inset: -(ARENA_CURB_WIDTH + 1.84),
+        skipProb: 0.07,
+        baseElev: 0.22,
+        heightBoost: 0.04,
+        southClipZ: southRadius * 0.69,
+      },
+      {
+        segments: 128,
+        inset: -(ARENA_CURB_WIDTH + 2.8),
+        skipProb: 0.1,
+        baseElev: 0.48,
+        heightBoost: 0.07,
+        southClipZ: southRadius * 0.62,
+      },
+      {
+        segments: 120,
+        inset: -(ARENA_CURB_WIDTH + 3.76),
+        skipProb: 0.15,
+        baseElev: 0.78,
+        heightBoost: 0.1,
+        southClipZ: southRadius * 0.56,
+      },
     ];
 
     const jacketPalette = [
       0x39445a, // faded denim
-      0x6b2737, // burgundy hoodie
+      0x7c243a, // burgundy haunt hoodie
       0x2f4d43, // dark pine jacket
-      0x5a4332, // leather brown
+      0x5e4330, // leather brown
       0x343846, // charcoal bomber
-      0x7c4a26, // autumn rust
-      0x4a3556, // nocturnal plum
-      0x2c4a5e, // slate teal
-      0x695a34, // weathered ochre
+      0x9a4c22, // autumn burnt orange
+      0x5a346e, // nocturnal plum
+      0x2c4e64, // slate teal
+      0x7b6532, // weathered ochre
       0x464c5c, // graphite
+      0x8b2848, // crimson flannel
+      0x3f2d59, // haunted violet
+      0x4f3d33, // espresso work jacket
+      0x6d3b2c, // rust corduroy
     ];
 
     const headPalette = [
@@ -788,8 +908,11 @@ export class ArenaBuilder {
       0xdfc0aa,
       0x865d48,
       0xb99178,
-      0x4f4352, // beanie/dark hood
-      0x3b4452, // cap
+      0x4f4352, // dark beanie
+      0x3b4452, // navy cap
+      0x6e2a38, // burgundy beanie
+      0x543866, // purple haunt beanie
+      0x8c4d24, // autumn knit cap
     ];
 
     const torsoColors: number[] = [];
@@ -802,32 +925,36 @@ export class ArenaBuilder {
 
       for (let i = 0; i < outline.length; i++) {
         const pt = outline[i];
-        // Keep the south-center foreground completely clear so mobile portrait never has heads blocking play
-        if (pt.z > southClipZ) continue;
-        // Slight organic gaps between groups
+        // Keep the south-center foreground low/clear so 390x844 mobile portrait never has heads obstructing play
+        if (pt.z > row.southClipZ) continue;
+        // Slight organic gaps between friend groups
         if (rand() < row.skipProb) continue;
 
-        const jitterTangent = (rand() - 0.5) * 0.42;
-        const jitterNormal = (rand() - 0.5) * 0.38;
+        // Alternate half-step tangent stagger across rows so back-row fans peek between front-row shoulders
+        const staggerTangent = (rIdx % 2 === 1 ? 0.34 : -0.12) + (rand() - 0.5) * 0.44;
+        const jitterNormal = (rand() - 0.5) * 0.34;
         // Tangent vector perpendicular to inward normal
         const tx = -pt.nz;
         const tz = pt.nx;
 
-        const sx = pt.x + tx * jitterTangent + pt.nx * jitterNormal;
-        const sz = pt.z + tz * jitterTangent + pt.nz * jitterNormal;
-        const yaw = Math.atan2(pt.nx, pt.nz) + (rand() - 0.5) * 0.45;
-        const heightScale = 0.88 + rand() * 0.24 + (rIdx === 1 ? 0.06 : 0);
+        const sx = pt.x + tx * staggerTangent + pt.nx * jitterNormal;
+        const sz = pt.z + tz * staggerTangent + pt.nz * jitterNormal;
+        const yaw = Math.atan2(pt.nx, pt.nz) + (rand() - 0.5) * 0.42;
+        const heightScale = 0.86 + rand() * 0.25 + row.heightBoost;
 
         const specIdx = this.spectators.length;
         this.spectators.push({
           x: sx,
           z: sz,
           yaw,
+          angle: pt.angle,
+          baseElev: row.baseElev,
+          rowIdx: rIdx,
           heightScale,
           phase: rand() * Math.PI * 2,
-          speed: 4.8 + rand() * 3.4,
-          bounceAmp: 0.07 + rand() * 0.09,
-          leanAmp: 0.06 + rand() * 0.07,
+          speed: 5.4 + rand() * 4.2,
+          bounceAmp: 0.09 + rand() * 0.13,
+          leanAmp: 0.08 + rand() * 0.09,
         });
 
         const jacketHex = jacketPalette[Math.floor(rand() * jacketPalette.length)];
@@ -835,17 +962,17 @@ export class ArenaBuilder {
         torsoColors.push(jacketHex);
         headColors.push(headHex);
 
-        // Give each spectator 1 or 2 raised cheering arms
+        // Give each spectator 1 or 2 raised cheering arms (~88% raise at least one, many both!)
         const armRoll = rand();
-        const hasLeft = armRoll < 0.78;
-        const hasRight = armRoll > 0.22;
+        const hasLeft = armRoll < 0.82;
+        const hasRight = armRoll > 0.18;
         if (hasLeft) {
           this.crowdArms.push({
             spectatorIdx: specIdx,
             side: -1,
             phaseOffset: rand() * Math.PI * 2,
-            waveSpeed: 6.2 + rand() * 3.8,
-            waveAmp: 0.28 + rand() * 0.22,
+            waveSpeed: 6.8 + rand() * 4.4,
+            waveAmp: 0.34 + rand() * 0.28,
           });
           armColors.push(jacketHex);
         }
@@ -854,19 +981,19 @@ export class ArenaBuilder {
             spectatorIdx: specIdx,
             side: 1,
             phaseOffset: rand() * Math.PI * 2,
-            waveSpeed: 6.2 + rand() * 3.8,
-            waveAmp: 0.28 + rand() * 0.22,
+            waveSpeed: 6.8 + rand() * 4.4,
+            waveAmp: 0.34 + rand() * 0.28,
           });
           armColors.push(jacketHex);
         }
 
-        // ~24% of spectators hold up a glowing smartphone filming the knee-slides
-        if (rand() < 0.24) {
+        // ~30% of spectators hold up glowing smartphones filming & snapping flashes of the slides
+        if (rand() < 0.3) {
           this.crowdPhones.push({
             spectatorIdx: specIdx,
             side: rand() < 0.5 ? -1 : 1,
-            flashPeriod: 2.6 + rand() * 5.2,
-            flashOffset: rand() * 6.0,
+            flashPeriod: 1.8 + rand() * 3.8,
+            flashOffset: rand() * 5.0,
           });
         }
       }
@@ -951,6 +1078,10 @@ export class ArenaBuilder {
     this.updateCheeringCrowd();
   }
 
+  public getSpectatorCount(): number {
+    return this.spectators.length;
+  }
+
   private updateCheeringCrowd(): void {
     if (!this.crowdTorsoInst || !this.crowdHeadInst) return;
 
@@ -960,19 +1091,21 @@ export class ArenaBuilder {
     // Update torsos & heads
     for (let i = 0; i < this.spectators.length; i++) {
       const s = this.spectators[i];
-      const bounce = Math.abs(Math.sin(t * s.speed + s.phase)) * s.bounceAmp;
-      const lean = Math.sin(t * (s.speed * 0.5) + s.phase) * s.leanAmp;
+      const hypeWave = 0.85 + 0.35 * Math.sin(t * 1.45 + s.angle * 2.5);
+      const bounce = Math.abs(Math.sin(t * s.speed + s.phase)) * s.bounceAmp * hypeWave;
+      const lean = Math.sin(t * (s.speed * 0.55) + s.phase) * s.leanAmp;
+      const forwardLean = (s.rowIdx === 0 ? 0.18 : 0.11) + lean * 0.72;
 
-      // Torso (bottom sits near y=0.35 for legs behind barrier)
-      d.position.set(s.x, 0.88 * s.heightScale + bounce, s.z);
-      d.rotation.set(0.08 + lean * 0.6, s.yaw, lean);
+      // Torso (tiered elevation per row so back rows peek cleanly over front rows)
+      d.position.set(s.x, s.baseElev + 0.88 * s.heightScale + bounce, s.z);
+      d.rotation.set(forwardLean, s.yaw, lean);
       d.scale.set(1, s.heightScale, 1);
       d.updateMatrix();
       this.crowdTorsoInst.setMatrixAt(i, d.matrix);
 
       // Head
-      d.position.set(s.x, 1.56 * s.heightScale + bounce * 1.1, s.z);
-      d.rotation.set(lean * 0.5, s.yaw, lean * 0.8);
+      d.position.set(s.x, s.baseElev + 1.56 * s.heightScale + bounce * 1.12, s.z);
+      d.rotation.set(forwardLean * 0.65, s.yaw, lean * 0.85);
       d.scale.setScalar(s.heightScale);
       d.updateMatrix();
       this.crowdHeadInst.setMatrixAt(i, d.matrix);
@@ -985,8 +1118,9 @@ export class ArenaBuilder {
       for (let i = 0; i < this.crowdArms.length; i++) {
         const a = this.crowdArms[i];
         const s = this.spectators[a.spectatorIdx];
-        const bounce = Math.abs(Math.sin(t * s.speed + s.phase)) * s.bounceAmp;
-        const wave = Math.sin(t * a.waveSpeed + a.phaseOffset) * a.waveAmp;
+        const hypeWave = 0.85 + 0.35 * Math.sin(t * 1.45 + s.angle * 2.5);
+        const bounce = Math.abs(Math.sin(t * s.speed + s.phase)) * s.bounceAmp * hypeWave;
+        const wave = Math.sin(t * a.waveSpeed + a.phaseOffset) * a.waveAmp * hypeWave;
 
         const shoulderSide = a.side * 0.28;
         const cosY = Math.cos(s.yaw);
@@ -994,8 +1128,8 @@ export class ArenaBuilder {
         const ax = s.x + cosY * shoulderSide;
         const az = s.z - sinY * shoulderSide;
 
-        d.position.set(ax, 1.32 * s.heightScale + bounce * 1.15, az);
-        d.rotation.set(0.28 + Math.abs(wave) * 0.35, s.yaw, -a.side * (0.28 + wave));
+        d.position.set(ax, s.baseElev + 1.32 * s.heightScale + bounce * 1.18, az);
+        d.rotation.set(0.32 + Math.abs(wave) * 0.42, s.yaw, -a.side * (0.26 + wave));
         d.scale.setScalar(s.heightScale);
         d.updateMatrix();
         this.crowdArmInst.setMatrixAt(i, d.matrix);
@@ -1003,12 +1137,13 @@ export class ArenaBuilder {
       this.crowdArmInst.instanceMatrix.needsUpdate = true;
     }
 
-    // Update glowing smartphones & camera-flash twinkles
+    // Update glowing smartphones & frequent camera-flash twinkles
     if (this.crowdPhoneInst) {
       for (let i = 0; i < this.crowdPhones.length; i++) {
         const p = this.crowdPhones[i];
         const s = this.spectators[p.spectatorIdx];
-        const bounce = Math.abs(Math.sin(t * s.speed + s.phase)) * s.bounceAmp;
+        const hypeWave = 0.85 + 0.35 * Math.sin(t * 1.45 + s.angle * 2.5);
+        const bounce = Math.abs(Math.sin(t * s.speed + s.phase)) * s.bounceAmp * hypeWave;
 
         const cosY = Math.cos(s.yaw);
         const sinY = Math.sin(s.yaw);
@@ -1018,22 +1153,28 @@ export class ArenaBuilder {
         const px = s.x + cosY * sideOff + sinY * fwdOff;
         const pz = s.z - sinY * sideOff + cosY * fwdOff;
 
-        // Occasional bright white flashbulb twinkle (~70ms burst every few seconds)
+        // Crisp bright white flashbulb twinkle (~100ms burst rippling across the crowd)
         const cycle = (t + p.flashOffset) % p.flashPeriod;
-        const isFlashing = cycle < 0.08;
-        const scale = isFlashing ? 2.1 : 1.0;
+        const isFlashing = cycle < 0.1;
+        const scale = isFlashing ? 2.35 : 1.05;
 
-        d.position.set(px, 1.88 * s.heightScale + bounce * 1.15, pz);
-        d.rotation.set(-0.12, s.yaw, Math.sin(t * 2.2 + p.flashOffset) * 0.08);
+        d.position.set(px, s.baseElev + 1.88 * s.heightScale + bounce * 1.18, pz);
+        d.rotation.set(-0.14, s.yaw, Math.sin(t * 2.6 + p.flashOffset) * 0.1);
         d.scale.setScalar(scale);
         d.updateMatrix();
         this.crowdPhoneInst.setMatrixAt(i, d.matrix);
 
         if (isFlashing) {
           this.scratchColor.setHex(0xffffff);
+        } else if (i % 5 === 0) {
+          // Warm amber phone screen glow
+          this.scratchColor.setRGB(0.96, 0.72, 0.48);
+        } else if (i % 7 === 0) {
+          // Soft haunted magenta phone screen glow
+          this.scratchColor.setRGB(0.86, 0.56, 0.96);
         } else {
-          // Soft cool-cyan / ice-blue phone screen glow
-          this.scratchColor.setRGB(0.45, 0.78, 0.96);
+          // Cool-cyan / ice-blue phone screen glow
+          this.scratchColor.setRGB(0.45, 0.8, 0.98);
         }
         this.crowdPhoneInst.setColorAt(i, this.scratchColor);
       }
@@ -1052,8 +1193,12 @@ export class ArenaBuilder {
 
     if (this.neonSignMat) {
       const flicker =
-        Math.sin(this.time * 13.7) > 0.94 ? 0.55 : 1.35 + Math.sin(this.time * 3.2) * 0.15;
+        Math.sin(this.time * 13.7) > 0.94 ? 0.62 : 1.45 + Math.sin(this.time * 3.2) * 0.18;
       this.neonSignMat.emissiveIntensity = flicker;
+    }
+
+    if (this.midwayGlowMat) {
+      this.midwayGlowMat.opacity = 0.38 + Math.sin(this.time * 2.1) * 0.06;
     }
 
     if (this.lampBulbInstanced && this.lampBaseColors.length > 0) {

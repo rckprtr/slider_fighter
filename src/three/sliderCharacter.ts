@@ -7,6 +7,12 @@ import {
   createFresnelRimUniforms,
   type FresnelRimUniforms,
 } from './rimShader';
+import {
+  createSculptedLimbGeometry,
+  createSculptedTorsoGeometry,
+  createSpookyHeadGeometry,
+  createSpookySliderFaceTexture,
+} from './enemyMeshes';
 
 type HeroAnimKey = 'idle' | 'run' | 'slide' | 'spin';
 
@@ -1019,8 +1025,8 @@ export class SliderCharacter {
 
 /**
  * Instanced articulated renderer for up to MAX_ALLIES (3) recruited Brigade Wingman Sliders.
- * Renders all allies with cyan/amber crew accents and full sprint/knee-slide limb motion
- * in only 4 draw calls total.
+ * Renders rounded spooky painted-face slider silhouettes with dark outfits, spiky dark hair,
+ * chunky knee pads, and a crisp cyan crew stripe in only 4 draw calls total.
  */
 export class BrigadeAllyRenderer {
   private readonly torsoInst: THREE.InstancedMesh;
@@ -1030,6 +1036,7 @@ export class BrigadeAllyRenderer {
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
+  private readonly textures: THREE.Texture[] = [];
 
   private readonly dummy = new THREE.Object3D();
   private readonly zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -1038,53 +1045,61 @@ export class BrigadeAllyRenderer {
   constructor(scene: THREE.Scene) {
     const cap = Math.max(3, MAX_ALLIES);
 
-    const torsoGeo = this.trackGeo(new THREE.BoxGeometry(0.56, 0.68, 0.34));
+    const torsoGeo = this.trackGeo(createSculptedTorsoGeometry());
     const torsoMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x222938,
+        color: 0x1a1f2b,
         roughness: 0.72,
-        metalness: 0.22,
+        metalness: 0.2,
       }),
     );
-    applyFresnelRim(torsoMat, { color: 0x38e0ff, strength: 0.65, power: 2.4 });
+    applyFresnelRim(torsoMat, { color: 0x38e0ff, strength: 0.62, power: 2.5 });
     this.torsoInst = new THREE.InstancedMesh(torsoGeo, torsoMat, cap);
     this.torsoInst.castShadow = true;
     this.torsoInst.frustumCulled = false;
 
-    const headGeo = this.trackGeo(new THREE.BoxGeometry(0.38, 0.38, 0.38));
+    const brigadeFaceTex = this.trackTex(createSpookySliderFaceTexture('brigade'));
+    const headGeo = this.trackGeo(createSpookyHeadGeometry(1.0));
     const headMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xcbd5e1,
-        emissive: 0x0e7490,
-        emissiveIntensity: 0.45,
-        roughness: 0.55,
+        map: brigadeFaceTex,
+        emissiveMap: brigadeFaceTex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.26,
+        color: 0xffffff,
+        roughness: 0.5,
+        metalness: 0.06,
       }),
     );
-    applyFresnelRim(headMat, { color: 0x67e8f9, strength: 0.45, power: 2.5 });
+    applyFresnelRim(headMat, { color: 0x67e8f9, strength: 0.36, power: 2.8 });
     this.headInst = new THREE.InstancedMesh(headGeo, headMat, cap);
     this.headInst.frustumCulled = false;
 
-    const limbGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.64, 0.2));
+    const limbGeo = this.trackGeo(createSculptedLimbGeometry(0.095, 0.44));
     const limbMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x1e2432,
+        color: 0x151923,
         roughness: 0.8,
+        metalness: 0.12,
       }),
     );
+    applyFresnelRim(limbMat, { color: 0x38e0ff, strength: 0.32, power: 2.9 });
     this.limbInst = new THREE.InstancedMesh(limbGeo, limbMat, cap * 4);
     this.limbInst.frustumCulled = false;
 
-    // Bright cyan/amber Brigade crew shoulder & knee stripe
-    const stripeGeo = this.trackGeo(new THREE.BoxGeometry(0.66, 0.16, 0.4));
+    // Crisp cyan Brigade crew chest band (slot 0) + chunky cyan-trimmed knee pads (slots 1 & 2)
+    const accentGeo = this.trackGeo(new THREE.SphereGeometry(0.16, 8, 6));
+    accentGeo.scale(1.15, 0.88, 0.85);
     const stripeMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x22d3ee,
-        emissive: 0x22d3ee,
-        emissiveIntensity: 0.95,
+        emissive: 0x06b6d4,
+        emissiveIntensity: 0.85,
         roughness: 0.3,
+        metalness: 0.25,
       }),
     );
-    this.stripeInst = new THREE.InstancedMesh(stripeGeo, stripeMat, cap);
+    this.stripeInst = new THREE.InstancedMesh(accentGeo, stripeMat, cap * 3);
     this.stripeInst.frustumCulled = false;
 
     this.hideAll(cap);
@@ -1109,11 +1124,18 @@ export class BrigadeAllyRenderer {
     return mat;
   }
 
+  private trackTex<T extends THREE.Texture>(tex: T): T {
+    this.textures.push(tex);
+    return tex;
+  }
+
   private hideAll(cap: number): void {
     for (let i = 0; i < cap; i++) {
       this.torsoInst.setMatrixAt(i, this.zeroMatrix);
       this.headInst.setMatrixAt(i, this.zeroMatrix);
-      this.stripeInst.setMatrixAt(i, this.zeroMatrix);
+      for (let s = 0; s < 3; s++) {
+        this.stripeInst.setMatrixAt(i * 3 + s, this.zeroMatrix);
+      }
       for (let l = 0; l < 4; l++) {
         this.limbInst.setMatrixAt(i * 4 + l, this.zeroMatrix);
       }
@@ -1135,7 +1157,9 @@ export class BrigadeAllyRenderer {
       if (i >= count) {
         this.torsoInst.setMatrixAt(i, this.zeroMatrix);
         this.headInst.setMatrixAt(i, this.zeroMatrix);
-        this.stripeInst.setMatrixAt(i, this.zeroMatrix);
+        for (let s = 0; s < 3; s++) {
+          this.stripeInst.setMatrixAt(i * 3 + s, this.zeroMatrix);
+        }
         for (let l = 0; l < 4; l++) {
           this.limbInst.setMatrixAt(i * 4 + l, this.zeroMatrix);
         }
@@ -1143,37 +1167,41 @@ export class BrigadeAllyRenderer {
       }
 
       const a = allies[i];
-      const slideDrop = a.isSliding ? 0.42 : 0;
+      const slideDrop = a.isSliding ? 0.44 : 0;
       const stride = Math.sin(this.time * 13 + a.id * 2.1);
       const bob = a.isSliding ? 0 : Math.abs(Math.cos(this.time * 13 + a.id * 2.1)) * 0.08;
       const cosA = Math.cos(a.facingAngle);
       const sinA = Math.sin(a.facingAngle);
 
-      // Torso
-      this.dummy.position.set(a.x, 0.98 - slideDrop + bob, a.z);
+      // Sculpted tapered dark slider torso
+      const torsoY = 1.02 - slideDrop + bob;
+      this.dummy.position.set(a.x, torsoY, a.z);
       this.dummy.rotation.set(a.isSliding ? -0.2 : 0.22, a.facingAngle, 0);
-      this.dummy.scale.set(1, 1, 1);
+      this.dummy.scale.set(0.64, 0.76, 0.44);
       this.dummy.updateMatrix();
       this.torsoInst.setMatrixAt(i, this.dummy.matrix);
 
-      // Brigade cyan crew stripe
-      this.dummy.position.set(a.x, 1.18 - slideDrop + bob, a.z);
+      // Crisp cyan Brigade crew chest/shoulder stripe (slot 0)
+      this.dummy.position.set(a.x + 0.06 * sinA, torsoY + 0.16, a.z + 0.06 * cosA);
       this.dummy.rotation.set(a.isSliding ? -0.2 : 0.22, a.facingAngle, 0);
+      this.dummy.scale.set(2.25, 0.42, 1.5);
       this.dummy.updateMatrix();
-      this.stripeInst.setMatrixAt(i, this.dummy.matrix);
+      this.stripeInst.setMatrixAt(i * 3, this.dummy.matrix);
 
-      // Head
-      this.dummy.position.set(a.x, 1.52 - slideDrop + bob, a.z);
-      this.dummy.rotation.set(0, a.facingAngle, 0);
+      // Sculpted rounded spooky painted-face head + messy dark hair
+      const headY = torsoY + 0.6;
+      this.dummy.position.set(a.x + 0.04 * sinA, headY, a.z + 0.04 * cosA);
+      this.dummy.rotation.set(a.isSliding ? -0.08 : 0.04, a.facingAngle, 0);
+      this.dummy.scale.setScalar(0.45);
       this.dummy.updateMatrix();
       this.headInst.setMatrixAt(i, this.dummy.matrix);
 
-      // 4 Limbs (left/right arms & legs)
+      // 4 Smooth Capsule Limbs (left/right arms & legs)
       const offsets: Array<[number, number, number, number]> = [
-        [-0.36, 0.96 - slideDrop, a.isSliding ? 0.55 : -stride * 0.8, a.isSliding ? 0.5 : 0],
-        [0.36, 0.96 - slideDrop, a.isSliding ? 0.55 : stride * 0.8, a.isSliding ? -0.5 : 0],
-        [-0.16, 0.46 - slideDrop * 0.65, a.isSliding ? 1.3 : stride * 0.75, 0],
-        [0.16, 0.46 - slideDrop * 0.65, a.isSliding ? 1.2 : -stride * 0.75, 0],
+        [-0.36, torsoY + 0.02, a.isSliding ? 0.56 : -stride * 0.8, a.isSliding ? 0.5 : 0.08],
+        [0.36, torsoY + 0.02, a.isSliding ? 0.56 : stride * 0.8, a.isSliding ? -0.5 : -0.08],
+        [-0.17, 0.45 - slideDrop * 0.64, a.isSliding ? 1.32 : stride * 0.75, 0],
+        [0.17, 0.45 - slideDrop * 0.64, a.isSliding ? 1.22 : -stride * 0.75, 0],
       ];
 
       for (let l = 0; l < 4; l++) {
@@ -1186,6 +1214,25 @@ export class BrigadeAllyRenderer {
         this.dummy.updateMatrix();
         this.limbInst.setMatrixAt(i * 4 + l, this.dummy.matrix);
       }
+
+      // Chunky cyan-accented slider knee pads (slots 1 & 2)
+      const kneeY = a.isSliding ? 0.16 : 0.44 + bob * 0.3;
+      const kneeFwd = a.isSliding ? 0.26 : 0.15;
+      for (let k = 0; k < 2; k++) {
+        const side = k === 0 ? -1 : 1;
+        const kStride = a.isSliding ? 0.05 : (k === 0 ? stride : -stride) * 0.14;
+        const ox = side * 0.17;
+        const oz = kneeFwd + kStride;
+        this.dummy.position.set(
+          a.x + ox * cosA + oz * sinA,
+          kneeY,
+          a.z - ox * sinA + oz * cosA,
+        );
+        this.dummy.rotation.set(a.isSliding ? 0.38 : 0, a.facingAngle, 0);
+        this.dummy.scale.set(1.05, 1.0, 0.95);
+        this.dummy.updateMatrix();
+        this.stripeInst.setMatrixAt(i * 3 + 1 + k, this.dummy.matrix);
+      }
     }
 
     this.torsoInst.instanceMatrix.needsUpdate = true;
@@ -1197,6 +1244,7 @@ export class BrigadeAllyRenderer {
   public dispose(): void {
     for (const geo of this.geometries) geo.dispose();
     for (const mat of this.materials) mat.dispose();
+    for (const tex of this.textures) tex.dispose();
     this.torsoInst.removeFromParent();
     this.headInst.removeFromParent();
     this.limbInst.removeFromParent();
