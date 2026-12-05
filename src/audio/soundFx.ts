@@ -70,10 +70,14 @@ export class SoundFX {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.masterGain && this.ctx) {
-      const now = this.ctx.currentTime;
-      this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.72, now, 0.02);
+    if (this.masterGain && this.ctx && this.ctx.state !== 'closed') {
+      try {
+        const now = this.ctx.currentTime;
+        this.masterGain.gain.cancelScheduledValues(now);
+        this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.72, now, 0.02);
+      } catch {
+        // Ignore iOS WebKit audio session interruptions
+      }
     }
   }
 
@@ -83,14 +87,18 @@ export class SoundFX {
 
   public setAmbientActive(active: boolean): void {
     this.ambientActive = active;
-    if (!this.ctx || !this.masterGain) return;
+    if (!this.ctx || !this.masterGain || this.ctx.state === 'closed') return;
 
-    if (active) {
-      this.ensureAmbientRunning();
-    } else if (this.ambientGain) {
-      const now = this.ctx.currentTime;
-      this.ambientGain.gain.cancelScheduledValues(now);
-      this.ambientGain.gain.setTargetAtTime(0, now, 0.18);
+    try {
+      if (active) {
+        this.ensureAmbientRunning();
+      } else if (this.ambientGain) {
+        const now = this.ctx.currentTime;
+        this.ambientGain.gain.cancelScheduledValues(now);
+        this.ambientGain.gain.setTargetAtTime(0, now, 0.18);
+      }
+    } catch {
+      // Ignore iOS WebKit audio session interruptions
     }
   }
 
@@ -151,55 +159,61 @@ export class SoundFX {
       this.unlock();
       if (!this.ctx || !this.masterGain) return;
     }
+    if (this.ctx.state === 'closed') return;
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
     }
 
     const now = this.ctx.currentTime;
+    if (!Number.isFinite(now)) return;
 
-    switch (event.type) {
-      case 'slide_drop':
-        this.playSlideDrop(now, event.tier, event.clack);
-        break;
-      case 'spark_scrape':
-        this.playSparkScrape(now, event.intensity);
-        break;
-      case 'hit_enemy':
-        this.playHitEnemy(now, event.combo, event.titanium);
-        break;
-      case 'hit_boss':
-        this.playHitBoss(now, event.dizzy);
-        break;
-      case 'gear_unlock':
-        this.playGearUnlock(now, event.tier);
-        break;
-      case 'player_hurt':
-        this.playPlayerHurt(now, event.stunned);
-        break;
-      case 'shockwave':
-        this.playShockwave(now, event.big);
-        break;
-      case 'boss_intro':
-        this.playBossIntro(now);
-        break;
-      case 'boss_stomp':
-        this.playBossStomp(now);
-        break;
-      case 'boss_dizzy':
-        this.playBossDizzy(now);
-        break;
-      case 'ally_recruit':
-        this.playAllyRecruit(now);
-        break;
-      case 'victory':
-        this.playVictory(now);
-        break;
-      case 'gameover':
-        this.playGameOver(now);
-        break;
-      case 'ui_click':
-        this.playUiClick(now);
-        break;
+    try {
+      switch (event.type) {
+        case 'slide_drop':
+          this.playSlideDrop(now, event.tier, event.clack);
+          break;
+        case 'spark_scrape':
+          this.playSparkScrape(now, event.intensity);
+          break;
+        case 'hit_enemy':
+          this.playHitEnemy(now, event.combo, event.titanium);
+          break;
+        case 'hit_boss':
+          this.playHitBoss(now, event.dizzy);
+          break;
+        case 'gear_unlock':
+          this.playGearUnlock(now, event.tier);
+          break;
+        case 'player_hurt':
+          this.playPlayerHurt(now, event.stunned);
+          break;
+        case 'shockwave':
+          this.playShockwave(now, event.big);
+          break;
+        case 'boss_intro':
+          this.playBossIntro(now);
+          break;
+        case 'boss_stomp':
+          this.playBossStomp(now);
+          break;
+        case 'boss_dizzy':
+          this.playBossDizzy(now);
+          break;
+        case 'ally_recruit':
+          this.playAllyRecruit(now);
+          break;
+        case 'victory':
+          this.playVictory(now);
+          break;
+        case 'gameover':
+          this.playGameOver(now);
+          break;
+        case 'ui_click':
+          this.playUiClick(now);
+          break;
+      }
+    } catch {
+      // Never allow Web Audio scheduling edge cases to interrupt the game loop
     }
   }
 
@@ -367,24 +381,27 @@ export class SoundFX {
     lowpassFreq?: number,
   ): void {
     if (!this.ctx || !this.masterGain) return;
+    const safeStart = Math.max(0, startTime);
+    const safeDur = Math.max(0.015, duration);
+    const safeVol = Math.max(0.001, volume);
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
 
     osc.type = type;
-    osc.frequency.setValueAtTime(Math.max(20, startFreq), startTime);
+    osc.frequency.setValueAtTime(Math.max(20, startFreq), safeStart);
     osc.frequency.exponentialRampToValueAtTime(
       Math.max(20, endFreq),
-      startTime + duration,
+      safeStart + safeDur,
     );
 
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(volume, startTime + Math.min(0.012, duration * 0.2));
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    gain.gain.setValueAtTime(0.0001, safeStart);
+    gain.gain.linearRampToValueAtTime(safeVol, safeStart + Math.min(0.012, safeDur * 0.2));
+    gain.gain.exponentialRampToValueAtTime(0.0001, safeStart + safeDur);
 
-    if (lowpassFreq) {
+    if (lowpassFreq && lowpassFreq > 20) {
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(lowpassFreq, startTime);
+      filter.frequency.setValueAtTime(lowpassFreq, safeStart);
       osc.connect(filter);
       filter.connect(gain);
     } else {
@@ -392,8 +409,8 @@ export class SoundFX {
     }
 
     gain.connect(this.masterGain);
-    osc.start(startTime);
-    osc.stop(startTime + duration + 0.02);
+    osc.start(safeStart);
+    osc.stop(safeStart + safeDur + 0.02);
   }
 
   private playNoise(
@@ -405,27 +422,30 @@ export class SoundFX {
     volume: number,
   ): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const safeStart = Math.max(0, startTime);
+    const safeDur = Math.max(0.015, duration);
+    const safeVol = Math.max(0.001, volume);
 
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = filterType;
-    filter.frequency.setValueAtTime(freq, startTime);
-    filter.Q.setValueAtTime(q, startTime);
+    filter.frequency.setValueAtTime(Math.max(20, freq), safeStart);
+    filter.Q.setValueAtTime(Math.max(0.001, q), safeStart);
 
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(volume, startTime + Math.min(0.01, duration * 0.2));
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    gain.gain.setValueAtTime(0.0001, safeStart);
+    gain.gain.linearRampToValueAtTime(safeVol, safeStart + Math.min(0.01, safeDur * 0.2));
+    gain.gain.exponentialRampToValueAtTime(0.0001, safeStart + safeDur);
 
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain);
 
-    const maxOffset = Math.max(0, this.noiseBuffer.duration - duration - 0.05);
+    const maxOffset = Math.max(0, this.noiseBuffer.duration - safeDur - 0.05);
     const offset = maxOffset > 0 ? Math.random() * maxOffset : 0;
-    src.start(startTime, offset, duration + 0.02);
+    src.start(safeStart, offset, safeDur + 0.02);
   }
 
   private createNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {

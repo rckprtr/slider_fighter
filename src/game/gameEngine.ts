@@ -200,9 +200,9 @@ interface ShockPuddleEntity {
 const BEST_SCORE_STORAGE_KEY = 'slider_fighter_best_score_v1';
 
 function normalizeAngle(a: number): number {
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  return a;
+  if (!Number.isFinite(a)) return 0;
+  const twoPi = Math.PI * 2;
+  return (((a + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
 }
 
 export class GameEngine {
@@ -397,6 +397,9 @@ export class GameEngine {
     this.lastFrameMs = performance.now();
     const tick = (nowMs: number) => {
       if (this.disposed) return;
+      // Schedule next frame FIRST so no unexpected exception can ever freeze the RAF loop
+      this.rafId = requestAnimationFrame(tick);
+
       const rawDt = Math.max(0, (nowMs - this.lastFrameMs) / 1000);
       this.lastFrameMs = nowMs;
 
@@ -406,8 +409,11 @@ export class GameEngine {
       }
 
       const dt = Math.min(MAX_DT_SEC, rawDt);
-      this.update(dt);
-      this.rafId = requestAnimationFrame(tick);
+      try {
+        this.update(dt);
+      } catch (err) {
+        console.error('[SliderFighter] Frame update error:', err);
+      }
     };
     this.rafId = requestAnimationFrame(tick);
   }
@@ -692,9 +698,11 @@ export class GameEngine {
 
     // Update Player
     this.updatePlayer(input, dt);
+    if (this.phase !== 'playing' && this.phase !== 'boss') return;
 
     // Update Allies
     this.updateAllies(dt);
+    if (this.phase !== 'playing' && this.phase !== 'boss') return;
 
     // Spawn & Update Enemies
     if (this.phase === 'playing') {
@@ -950,16 +958,26 @@ export class GameEngine {
     const slideDmg = this.getSlideDamage();
 
     // 1. Enemies
+    // Note: damageEnemy() can trigger beginBossIntro() (clearing this.enemies) and
+    // triggerPlayerShockwave() can splice other enemies out of this.enemies mid-loop.
     for (let i = this.enemies.length - 1; i >= 0; i--) {
+      if (i >= this.enemies.length) {
+        i = this.enemies.length;
+        continue;
+      }
       const e = this.enemies[i];
-      if (e.lastSlideHitId === this.slideInstanceId) continue;
+      if (!e || e.lastSlideHitId === this.slideInstanceId) continue;
       const dist = Math.hypot(e.x - this.playerX, e.z - this.playerZ);
       if (dist <= hitRadius + e.radius) {
         e.lastSlideHitId = this.slideInstanceId;
+        const ex = e.x;
+        const ez = e.z;
         const dmg = hasTitanium ? Math.max(2, slideDmg) : slideDmg;
         this.damageEnemy(i, dmg, true);
+        if (this.phase !== 'playing' && this.phase !== 'boss') return;
         if (hasTitanium) {
-          this.triggerPlayerShockwave(e.x, e.z, 3.4, 0xfef08a, true);
+          this.triggerPlayerShockwave(ex, ez, 3.4, 0xfef08a, true);
+          if (this.phase !== 'playing' && this.phase !== 'boss') return;
         }
       }
     }
@@ -996,10 +1014,16 @@ export class GameEngine {
     this.audio.play({ type: 'shockwave', big });
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
+      if (i >= this.enemies.length) {
+        i = this.enemies.length;
+        continue;
+      }
       const e = this.enemies[i];
+      if (!e) continue;
       const dist = Math.hypot(e.x - x, e.z - z);
       if (dist <= radius + e.radius) {
         this.damageEnemy(i, 1, false);
+        if (this.phase !== 'playing' && this.phase !== 'boss') return;
       }
     }
   }
@@ -1734,9 +1758,15 @@ export class GameEngine {
 
         // Check ally slide hits
         for (let eIdx = this.enemies.length - 1; eIdx >= 0; eIdx--) {
+          if (eIdx >= this.enemies.length) {
+            eIdx = this.enemies.length;
+            continue;
+          }
           const e = this.enemies[eIdx];
+          if (!e) continue;
           if (Math.hypot(e.x - a.x, e.z - a.z) <= ALLY_RADIUS + e.radius + 0.55) {
             this.damageEnemy(eIdx, allyDmg, false);
+            if (this.phase !== 'playing' && this.phase !== 'boss') return;
           }
         }
         if (this.miniBossActive && Math.hypot(this.miniBossX - a.x, this.miniBossZ - a.z) <= ALLY_RADIUS + MINIBOSS_RADIUS + 0.4) {
@@ -1746,6 +1776,7 @@ export class GameEngine {
         if (this.bossActive && this.phase === 'boss' && Math.hypot(this.bossX - a.x, this.bossZ - a.z) <= ALLY_RADIUS + BOSS_RADIUS + 0.4) {
           this.damageBoss(allyDmg, this.bossState === 'dizzy');
           a.isSliding = false;
+          if (this.phase !== 'boss') return;
         }
 
         if (a.slideTimer <= 0) {

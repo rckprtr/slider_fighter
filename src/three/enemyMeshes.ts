@@ -1485,6 +1485,43 @@ export class EnemyRenderer {
     }
   }
 
+  /**
+   * Temporarily makes Mini-Boss & Round Boss rigs visible while compiling their
+   * WebGL PBR + Fresnel rim shaders upfront so iOS/mobile never stalls on first spawn.
+   */
+  public prewarmShaders(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+  ): void {
+    const prevMini = this.miniBossRoot.visible;
+    const prevBoss = this.bossRoot.visible;
+    const prevMiniHalo = this.miniBossDizzyHalo.visible;
+    const prevBossHalo = this.bossDizzyHalo.visible;
+    const prevMiniTele = this.miniBossTelegraph.visible;
+    const prevBossTele = this.bossTelegraph.visible;
+
+    this.miniBossRoot.visible = true;
+    this.bossRoot.visible = true;
+    this.miniBossDizzyHalo.visible = true;
+    this.bossDizzyHalo.visible = true;
+    this.miniBossTelegraph.visible = true;
+    this.bossTelegraph.visible = true;
+
+    try {
+      renderer.compile(scene, camera);
+    } catch {
+      // Ignore compile errors on constrained contexts
+    }
+
+    this.miniBossRoot.visible = prevMini;
+    this.bossRoot.visible = prevBoss;
+    this.miniBossDizzyHalo.visible = prevMiniHalo;
+    this.bossDizzyHalo.visible = prevBossHalo;
+    this.miniBossTelegraph.visible = prevMiniTele;
+    this.bossTelegraph.visible = prevBossTele;
+  }
+
   public dispose(): void {
     for (const geo of this.geometries) geo.dispose();
     for (const mat of this.materials) mat.dispose();

@@ -55,6 +55,9 @@ function bootstrap(): void {
   const enemyRenderer = new EnemyRenderer(sceneManager.scene);
   const particleSystem = new ParticleSystem(sceneManager.scene);
 
+  // Pre-compile Mini-Boss & Round Boss PBR + Fresnel shaders at boot to eliminate first-spawn hitch on iOS
+  enemyRenderer.prewarmShaders(sceneManager.renderer, sceneManager.scene, sceneManager.camera);
+
   // Reusable scratch buffers for zero-GC world sync
   const projVisualBuf: ProjectileVisual[] = [];
   const puddleVisualBuf: ShockPuddleVisual[] = [];

@@ -140,6 +140,9 @@ export function getArenaWallInfo(x: number, z: number): ArenaWallInfo {
  * Returns the clamped position, whether the wall was hit, and the inward unit wall normal.
  */
 export function clampToArena(x: number, z: number, margin = 0): ArenaClampResult {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) {
+    return { x: 0, z: 0, hitWall: false, normalX: 0, normalZ: 1 };
+  }
   const info = getArenaWallInfo(x, z);
   if (info.distToWall >= margin) {
     return {

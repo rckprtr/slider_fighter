@@ -72,7 +72,7 @@ uniform float uRimSlideMix;`,
         '#include <opaque_fragment>',
         `vec3 rimViewDir = normalize( vViewPosition );
 float rimNdotV = clamp( dot( normalize( normal ), rimViewDir ), 0.0, 1.0 );
-float rimFactor = pow( 1.0 - rimNdotV, uRimPower );
+float rimFactor = pow( max( 1.0 - rimNdotV, 0.0001 ), uRimPower );
 // Gentle upward grazing lift so top/shoulder silhouettes catch overhead moonlight without flooding torso
 float rimUpLift = mix( 0.65, 1.12, clamp( normal.y * 0.5 + 0.5, 0.0, 1.0 ) );
 vec3 rimCol = mix( uRimColor, uRimSlideColor, uRimSlideMix );
