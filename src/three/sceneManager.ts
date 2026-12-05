@@ -28,6 +28,7 @@ export class SceneManager {
 
   private readonly container: HTMLElement;
   private readonly dirLight: THREE.DirectionalLight;
+  private readonly heroPoolLight: THREE.SpotLight;
   private readonly sodiumRimLight: THREE.DirectionalLight;
   private readonly cyanRimLight: THREE.DirectionalLight;
   private readonly pmremGenerator: THREE.PMREMGenerator;
@@ -54,8 +55,8 @@ export class SceneManager {
 
     // Scene & nocturnal haunted midway fog (balanced so perimeter & silhouettes stay crisp)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0b0f1a);
-    this.scene.fog = new THREE.FogExp2(0x0c101b, 0.0125);
+    this.scene.background = new THREE.Color(0x0a0f1c);
+    this.scene.fog = new THREE.FogExp2(0x0c1222, 0.0112);
 
     // Camera
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
@@ -99,14 +100,14 @@ export class SceneManager {
     this.pmremGenerator.compileEquirectangularShader();
     this.envRT = this.buildProceduralEnvironment();
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.85;
+    this.scene.environmentIntensity = 0.96;
 
     // 1. Hemisphere sky-to-asphalt nocturnal bounce (lifts dark Tactical Macabre & boss silhouettes)
-    const hemiLight = new THREE.HemisphereLight(0x6482b8, 0x2b2420, 1.15);
+    const hemiLight = new THREE.HemisphereLight(0x7ca2dc, 0x2c3446, 1.28);
     this.scene.add(hemiLight);
 
     // 2. Player-tracking 1024x1024 soft shadow key light (warm moon/midway overhead)
-    this.dirLight = new THREE.DirectionalLight(0xffe8cc, 2.1);
+    this.dirLight = new THREE.DirectionalLight(0xffebd6, 2.2);
     this.dirLight.position.set(11, 24, 10);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(1024, 1024);
@@ -122,14 +123,21 @@ export class SceneManager {
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
+    // 2b. Player-tracking overhead streetlamp pool (illuminates moody wet-asphalt halo under/around hero)
+    this.heroPoolLight = new THREE.SpotLight(0xd8ecff, 5.2, 18, Math.PI * 0.27, 0.85, 1.35);
+    this.heroPoolLight.position.set(-1.4, 7.2, -1.8);
+    this.heroPoolLight.castShadow = false;
+    this.scene.add(this.heroPoolLight);
+    this.scene.add(this.heroPoolLight.target);
+
     // 3. Warm sodium-vapor & crimson carnival rim light (northwest)
-    this.sodiumRimLight = new THREE.DirectionalLight(0xff8c3a, 1.25);
+    this.sodiumRimLight = new THREE.DirectionalLight(0xff9244, 1.35);
     this.sodiumRimLight.position.set(-16, 9, -14);
     this.scene.add(this.sodiumRimLight);
 
-    // 4. Cool neon cyan / crimson-accent counter rim light (northeast)
-    this.cyanRimLight = new THREE.DirectionalLight(0x38e0ff, 0.95);
-    this.cyanRimLight.position.set(18, 7, -12);
+    // 4. Cool neon cyan / moonlight counter rim light (northeast)
+    this.cyanRimLight = new THREE.DirectionalLight(0x56e4ff, 1.15);
+    this.cyanRimLight.position.set(18, 8, -12);
     this.scene.add(this.cyanRimLight);
 
     this.onResizeBound = () => this.resize();
@@ -181,7 +189,7 @@ export class SceneManager {
       side: THREE.DoubleSide,
     });
     const skyMat = new THREE.MeshBasicMaterial({
-      color: 0x233252,
+      color: 0x334c78,
       side: THREE.DoubleSide,
     });
 
@@ -326,8 +334,12 @@ export class SceneManager {
     this.dirLight.target.position.set(shadowTrackX, 0, shadowTrackZ);
     this.dirLight.position.set(shadowTrackX + 11, 24, shadowTrackZ + 10);
 
+    // Player-tracking overhead streetlamp pool (slightly above & behind hero for wet-asphalt contrast halo)
+    this.heroPoolLight.target.position.set(targetX, 0.2, targetZ);
+    this.heroPoolLight.position.set(targetX - 1.35, 7.2, targetZ - 1.75);
+
     // Subtle haunted sodium flicker
-    this.sodiumRimLight.intensity = 1.2 + Math.sin(this.time * 7.3) * 0.08 + Math.sin(this.time * 19.1) * 0.04;
+    this.sodiumRimLight.intensity = 1.3 + Math.sin(this.time * 7.3) * 0.08 + Math.sin(this.time * 19.1) * 0.04;
   }
 
   public render(): void {

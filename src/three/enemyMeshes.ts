@@ -5,6 +5,7 @@ import type {
   EnemyVisualState,
   MiniBossVisualState,
 } from '../types';
+import { applyFresnelRim } from './rimShader';
 
 interface EnemyStyle {
   bodyColor: number;
@@ -166,17 +167,19 @@ export class EnemyRenderer {
     const bodyMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.72,
-        metalness: 0.22,
+        roughness: 0.68,
+        metalness: 0.24,
       }),
     );
+    applyFresnelRim(bodyMat, { color: 0xa5b4fc, strength: 0.52, power: 2.5 });
     const headMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.58,
-        metalness: 0.14,
+        roughness: 0.54,
+        metalness: 0.16,
       }),
     );
+    applyFresnelRim(headMat, { color: 0xcbd5e1, strength: 0.42, power: 2.6 });
     const limbMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x333a4a,
@@ -233,6 +236,7 @@ export class EnemyRenderer {
         metalness: 0.42,
       }),
     );
+    applyFresnelRim(this.miniBossBodyMat, { color: 0xfb7185, strength: 0.72, power: 2.35 });
     const mbAccentMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xf43f5e,
@@ -292,6 +296,7 @@ export class EnemyRenderer {
         metalness: 0.48,
       }),
     );
+    applyFresnelRim(this.bossBodyMat, { color: 0xfdba74, strength: 0.68, power: 2.3 });
     const bossIronMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x525c70,
@@ -299,6 +304,7 @@ export class EnemyRenderer {
         metalness: 0.72,
       }),
     );
+    applyFresnelRim(bossIronMat, { color: 0x93c5fd, strength: 0.58, power: 2.4 });
     this.bossAccentMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xff5a1f,

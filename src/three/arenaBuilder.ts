@@ -65,12 +65,12 @@ export class ArenaBuilder {
     roughCanvas.height = size;
     const rctx = roughCanvas.getContext('2d')!;
 
-    // Base dark wet asphalt (lifted slate-charcoal so dark silhouettes pop clearly)
-    cctx.fillStyle = '#202634';
+    // Base moonlit wet slate-asphalt (#283347–#334155 sheen, zero muddy black blotches)
+    cctx.fillStyle = '#283347';
     cctx.fillRect(0, 0, size, size);
 
-    // Base roughness (dry-ish asphalt ~0.78 -> 200)
-    rctx.fillStyle = 'rgb(200, 200, 200)';
+    // Base roughness (damp satin asphalt ~0.72 -> 184)
+    rctx.fillStyle = 'rgb(184, 184, 184)';
     rctx.fillRect(0, 0, size, size);
 
     // Deterministic pseudo-random helper
@@ -80,31 +80,31 @@ export class ArenaBuilder {
       return (seed - 1) / 2147483646;
     };
 
-    // Asphalt aggregate grain
+    // Asphalt aggregate grain in cool slate tones
     for (let i = 0; i < 9000; i++) {
       const x = rand() * size;
       const y = rand() * size;
-      const v = 30 + Math.floor(rand() * 24);
+      const v = 38 + Math.floor(rand() * 24);
       const sz = 1 + rand() * 2.2;
-      cctx.fillStyle = `rgb(${v},${v + 4},${v + 12})`;
+      cctx.fillStyle = `rgb(${v},${v + 8},${v + 20})`;
       cctx.fillRect(x, y, sz, sz);
     }
 
-    // Subtle specular wet sheen patches (reflective low-roughness without black blotches)
-    for (let i = 0; i < 14; i++) {
-      const px = (0.16 + rand() * 0.68) * size;
-      const py = (0.16 + rand() * 0.68) * size;
-      const rx = 32 + rand() * 75;
-      const ry = 22 + rand() * 54;
+    // Moonlit wet sheen patches (reflective low-roughness #334155–#42546e without black blotches)
+    for (let i = 0; i < 16; i++) {
+      const px = (0.14 + rand() * 0.72) * size;
+      const py = (0.14 + rand() * 0.72) * size;
+      const rx = 36 + rand() * 78;
+      const ry = 24 + rand() * 56;
       const rot = rand() * Math.PI;
 
       cctx.save();
       cctx.translate(px, py);
       cctx.rotate(rot);
       const cg = cctx.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
-      cg.addColorStop(0, 'rgba(38, 56, 82, 0.28)');
-      cg.addColorStop(0.65, 'rgba(28, 40, 62, 0.14)');
-      cg.addColorStop(1, 'rgba(28, 40, 62, 0)');
+      cg.addColorStop(0, 'rgba(62, 82, 114, 0.34)');
+      cg.addColorStop(0.65, 'rgba(51, 65, 85, 0.18)');
+      cg.addColorStop(1, 'rgba(51, 65, 85, 0)');
       cctx.fillStyle = cg;
       cctx.scale(1, ry / rx);
       cctx.beginPath();
@@ -116,9 +116,9 @@ export class ArenaBuilder {
       rctx.translate(px, py);
       rctx.rotate(rot);
       const rg = rctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
-      rg.addColorStop(0, 'rgba(28, 28, 28, 0.9)');
-      rg.addColorStop(0.68, 'rgba(56, 56, 56, 0.7)');
-      rg.addColorStop(1, 'rgba(200, 200, 200, 0)');
+      rg.addColorStop(0, 'rgba(26, 26, 26, 0.92)');
+      rg.addColorStop(0.68, 'rgba(54, 54, 54, 0.72)');
+      rg.addColorStop(1, 'rgba(184, 184, 184, 0)');
       rctx.fillStyle = rg;
       rctx.scale(1, ry / rx);
       rctx.beginPath();
@@ -127,9 +127,34 @@ export class ArenaBuilder {
       rctx.restore();
     }
 
-    // Cracks radiating & branching across asphalt
-    cctx.strokeStyle = 'rgba(4, 5, 8, 0.85)';
-    cctx.lineWidth = 2;
+    // Soft sodium-vapor & neon-cyan perimeter light pools baked onto wet asphalt
+    for (let i = 0; i < ARENA_LAMP_POSTS.length; i++) {
+      const lamp = ARENA_LAMP_POSTS[i];
+      const u = 0.5 + (lamp.x / (ARENA_VISUAL_RIM_RADIUS * 2.15));
+      const v = 0.5 + (lamp.z / (ARENA_VISUAL_RIM_RADIUS * 2.15));
+      const lx = u * size;
+      const ly = v * size;
+      const poolR = size * 0.17;
+      const isWarm = i % 2 === 0;
+      const lg = cctx.createRadialGradient(lx, ly, poolR * 0.08, lx, ly, poolR);
+      if (isWarm) {
+        lg.addColorStop(0, 'rgba(255, 162, 76, 0.24)');
+        lg.addColorStop(0.55, 'rgba(255, 132, 48, 0.09)');
+        lg.addColorStop(1, 'rgba(255, 132, 48, 0)');
+      } else {
+        lg.addColorStop(0, 'rgba(56, 224, 255, 0.2)');
+        lg.addColorStop(0.55, 'rgba(56, 189, 248, 0.08)');
+        lg.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      }
+      cctx.fillStyle = lg;
+      cctx.beginPath();
+      cctx.arc(lx, ly, poolR, 0, Math.PI * 2);
+      cctx.fill();
+    }
+
+    // Cracks radiating & branching across asphalt (subtle, no muddy black blotches)
+    cctx.strokeStyle = 'rgba(12, 17, 26, 0.62)';
+    cctx.lineWidth = 1.8;
     for (let i = 0; i < 24; i++) {
       let cx = (0.1 + rand() * 0.8) * size;
       let cy = (0.1 + rand() * 0.8) * size;
@@ -148,8 +173,8 @@ export class ArenaBuilder {
     }
 
     // Subtle curved knee-slide / tire skid streaks
-    cctx.strokeStyle = 'rgba(5, 6, 9, 0.52)';
-    cctx.lineWidth = 6;
+    cctx.strokeStyle = 'rgba(15, 21, 32, 0.36)';
+    cctx.lineWidth = 5;
     for (let i = 0; i < 14; i++) {
       const sx = (0.2 + rand() * 0.6) * size;
       const sy = (0.2 + rand() * 0.6) * size;
@@ -193,9 +218,9 @@ export class ArenaBuilder {
     }
 
     // Gentle edge darkening near arena curb
-    const edgeGrad = cctx.createRadialGradient(0, 0, size * 0.39, 0, 0, size * 0.5);
+    const edgeGrad = cctx.createRadialGradient(0, 0, size * 0.41, 0, 0, size * 0.5);
     edgeGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    edgeGrad.addColorStop(1, 'rgba(8,12,20,0.42)');
+    edgeGrad.addColorStop(1, 'rgba(10,16,28,0.28)');
     cctx.fillStyle = edgeGrad;
     cctx.beginPath();
     cctx.arc(0, 0, size * 0.5, 0, Math.PI * 2);
@@ -314,8 +339,8 @@ export class ArenaBuilder {
       new THREE.MeshStandardMaterial({
         map,
         roughnessMap,
-        roughness: 1.0,
-        metalness: 0.18,
+        roughness: 0.92,
+        metalness: 0.22,
       }),
     );
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
