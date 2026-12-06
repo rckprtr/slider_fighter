@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { MAX_ALLIES } from '../config';
+import { MAX_ALLIES, PLAYER_BASE_SPEED } from '../config';
 import type { AllyVisualState, GearPartId, PlayerVisualState } from '../types';
 import {
   applyFresnelRim,
@@ -222,7 +222,8 @@ function createGroundHaloMaterial(): THREE.ShaderMaterial {
 }
 
 const TARGET_HERO_HEIGHT = 2.14;
-const CROSSFADE_SEC = 0.12;
+const RUN_STRIDE_LENGTH = 3.65; // Calibrated world units per full 2-step Run cycle at TARGET_HERO_HEIGHT
+const SLIDE_TRANSITION_SEC = 0.09; // Razor-snappy knee-slide / spin-slide transition
 
 /**
  * Articulated 3D Tactical Macabre Slider character.
@@ -271,7 +272,16 @@ export class SliderCharacter {
   private glbModel: THREE.Object3D | null = null;
   private mixer: THREE.AnimationMixer | null = null;
   private actions: Partial<Record<HeroAnimKey, THREE.AnimationAction>> = {};
-  private activeAnim: HeroAnimKey | null = null;
+  private activeSlideKey: 'slide' | 'spin' | null = null;
+  private slideActionWeight = 0;
+  private runBlend = 0;
+  private prevPosX = 0;
+  private prevPosZ = 0;
+  private hasPrevPos = false;
+  private smoothedGroundSpeed = 0;
+  private prevSpeedRatio = 0;
+  private smoothedAccel = 0;
+  private smoothedYawRate = 0;
   private glbGear: GlbGearRefs = {
     suitMats: [],
     trimMats: [],
@@ -616,8 +626,22 @@ export class SliderCharacter {
       }
 
       if (this.actions.idle) {
+        this.actions.idle.enabled = true;
+        this.actions.idle.setEffectiveWeight(1);
         this.actions.idle.play();
-        this.activeAnim = 'idle';
+      }
+      if (this.actions.run) {
+        this.actions.run.enabled = true;
+        this.actions.run.setEffectiveWeight(0);
+        this.actions.run.play();
+      }
+      if (this.actions.slide) {
+        this.actions.slide.enabled = true;
+        this.actions.slide.setEffectiveWeight(0);
+      }
+      if (this.actions.spin) {
+        this.actions.spin.enabled = true;
+        this.actions.spin.setEffectiveWeight(0);
       }
     }
 
@@ -628,33 +652,6 @@ export class SliderCharacter {
     this.gearSignature = '__resync__';
     const unlocked = savedSig ? (savedSig.split(',').filter(Boolean) as GearPartId[]) : [];
     this.syncGearAttachments(unlocked);
-  }
-
-  private transitionToAnim(next: HeroAnimKey, fadeSec = CROSSFADE_SEC): void {
-    if (!this.mixer) return;
-    const targetKey: HeroAnimKey = this.actions[next]
-      ? next
-      : next === 'spin' && this.actions.slide
-        ? 'slide'
-        : this.actions.idle
-          ? 'idle'
-          : next;
-
-    if (this.activeAnim === targetKey) return;
-    const nextAction = this.actions[targetKey];
-    if (!nextAction) return;
-
-    nextAction.reset();
-    nextAction.setEffectiveWeight(1);
-    nextAction.play();
-
-    if (this.activeAnim) {
-      const prevAction = this.actions[this.activeAnim];
-      if (prevAction && prevAction !== nextAction) {
-        prevAction.crossFadeTo(nextAction, fadeSec, false);
-      }
-    }
-    this.activeAnim = targetKey;
   }
 
   private syncGearAttachments(unlocked: readonly GearPartId[]): void {
@@ -811,12 +808,41 @@ export class SliderCharacter {
     this.syncGearAttachments(state.unlockedGear);
 
     // Position & smooth facing angle
+    const safeDt = Math.max(dt, 0.004);
+    let rawGroundSpeed = PLAYER_BASE_SPEED * state.speedRatio;
+    if (this.hasPrevPos) {
+      const dx = state.x - this.prevPosX;
+      const dz = state.z - this.prevPosZ;
+      const dist = Math.hypot(dx, dz);
+      // Guard against round-reset teleports (> 4 units in a single tick)
+      if (dist < 4.0) {
+        rawGroundSpeed = dist / safeDt;
+      }
+    }
+    this.prevPosX = state.x;
+    this.prevPosZ = state.z;
+    this.hasPrevPos = true;
+    this.smoothedGroundSpeed +=
+      (rawGroundSpeed - this.smoothedGroundSpeed) * Math.min(1, dt * 14);
+
     this.root.position.set(state.x, state.y, state.z);
     let angleDiff = state.facingAngle - this.currentFacing;
     while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
     while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
     this.currentFacing += angleDiff * Math.min(1, dt * 16);
     this.root.rotation.y = this.currentFacing;
+
+    // Smoothed angular turn rate (rad/s) & normalized speed acceleration for runtime lean/banking
+    const rawYawRate = THREE.MathUtils.clamp(angleDiff / Math.max(dt, 0.008), -12, 12);
+    this.smoothedYawRate += (rawYawRate - this.smoothedYawRate) * Math.min(1, dt * 10);
+
+    const rawAccel = THREE.MathUtils.clamp(
+      (state.speedRatio - this.prevSpeedRatio) / Math.max(dt, 0.008),
+      -4,
+      4,
+    );
+    this.prevSpeedRatio = state.speedRatio;
+    this.smoothedAccel += (rawAccel - this.smoothedAccel) * Math.min(1, dt * 10);
 
     // Smooth blend into forceful knee-drop slide
     const targetSlide = state.isSliding ? 1 : 0;
@@ -869,20 +895,75 @@ export class SliderCharacter {
   }
 
   private updateGlbHero(state: PlayerVisualState, dt: number, angleDiff: number): void {
-    // Choose animation state & smooth 0.12s crossfade
-    if (state.isSliding && state.spinSlideActive) {
-      this.transitionToAnim('spin', 0.1);
-    } else if (state.isSliding) {
-      this.transitionToAnim('slide', 0.1);
-    } else if (state.speedRatio > 0.12) {
-      this.transitionToAnim('run', 0.12);
+    // Smooth continuous Idle <-> Run speed-driven blending (no binary reset snap!)
+    const targetRunBlend = THREE.MathUtils.smoothstep(state.speedRatio, 0.04, 0.45);
+    this.runBlend += (targetRunBlend - this.runBlend) * Math.min(1, dt * 14);
+
+    // Razor-snappy Slide / SpinSlide transitions (0.09s) layered cleanly over continuous locomotion
+    const targetSlideKey: 'slide' | 'spin' | null = state.isSliding
+      ? state.spinSlideActive && this.actions.spin
+        ? 'spin'
+        : this.actions.slide
+          ? 'slide'
+          : null
+      : null;
+
+    if (targetSlideKey !== null) {
+      if (this.activeSlideKey !== targetSlideKey) {
+        const prevSlide = this.activeSlideKey ? this.actions[this.activeSlideKey] : undefined;
+        if (prevSlide) {
+          prevSlide.setEffectiveWeight(0);
+          prevSlide.stop();
+        }
+        const nextSlide = this.actions[targetSlideKey];
+        if (nextSlide) {
+          nextSlide.reset();
+          nextSlide.enabled = true;
+          nextSlide.play();
+        }
+        this.activeSlideKey = targetSlideKey;
+      }
+      this.slideActionWeight = Math.min(1, this.slideActionWeight + dt / SLIDE_TRANSITION_SEC);
     } else {
-      this.transitionToAnim('idle', 0.14);
+      this.slideActionWeight = Math.max(0, this.slideActionWeight - dt / SLIDE_TRANSITION_SEC);
+      if (this.slideActionWeight <= 0.001 && this.activeSlideKey) {
+        this.slideActionWeight = 0;
+        const prevSlide = this.actions[this.activeSlideKey];
+        if (prevSlide) {
+          prevSlide.setEffectiveWeight(0);
+          prevSlide.stop();
+        }
+        this.activeSlideKey = null;
+      }
     }
 
-    // Speed-scale the Run clip to player velocity
+    const locoWeight = 1 - this.slideActionWeight;
+    if (this.actions.idle && this.actions.run) {
+      this.actions.idle.enabled = true;
+      this.actions.run.enabled = true;
+      this.actions.idle.setEffectiveWeight(locoWeight * (1 - this.runBlend));
+      this.actions.run.setEffectiveWeight(locoWeight * this.runBlend);
+    } else if (this.actions.idle) {
+      this.actions.idle.enabled = true;
+      this.actions.idle.setEffectiveWeight(locoWeight);
+    }
+
+    if (this.actions.slide) {
+      this.actions.slide.setEffectiveWeight(
+        this.activeSlideKey === 'slide' ? this.slideActionWeight : 0,
+      );
+    }
+    if (this.actions.spin) {
+      this.actions.spin.setEffectiveWeight(
+        this.activeSlideKey === 'spin' ? this.slideActionWeight : 0,
+      );
+    }
+
+    // Velocity-matched stride cadence: foot speed matches actual asphalt ground speed (zero foot-sliding)
     if (this.actions.run) {
-      this.actions.run.timeScale = 0.85 + state.speedRatio * 0.85;
+      const clipDuration = Math.max(0.1, this.actions.run.getClip().duration);
+      const matchedTimeScale = (this.smoothedGroundSpeed / RUN_STRIDE_LENGTH) * clipDuration;
+      this.actions.run.timeScale = THREE.MathUtils.clamp(matchedTimeScale, 0.72, 2.55);
     }
 
     if (this.mixer) {
@@ -896,17 +977,23 @@ export class SliderCharacter {
       this.glbPivot.rotation.y *= Math.max(0, 1 - dt * 14);
     }
 
-    // Dynamic knee-drop carve banking & subtle stun wobble
+    // Athletic turn-banking roll while running + dynamic knee-drop carve banking + subtle stun wobble
+    const runBank =
+      THREE.MathUtils.clamp(-this.smoothedYawRate * 0.045, -0.22, 0.22) *
+      this.runBlend *
+      (1 - this.slideBlend);
     const carveRoll = THREE.MathUtils.clamp(-angleDiff * 0.55, -0.35, 0.35) * this.slideBlend;
     const stunWobble = state.stunned ? Math.sin(this.animPhase * 4.5) * 0.22 : 0;
     this.glbPivot.rotation.z = THREE.MathUtils.lerp(
       this.glbPivot.rotation.z,
-      carveRoll + stunWobble,
+      runBank + carveRoll + stunWobble,
       Math.min(1, dt * 14),
     );
 
-    // Subtle sprint lean / slide carve pitch accent
-    const targetPitch = state.isSliding ? -0.06 : 0.08 * state.speedRatio;
+    // Subtle steady lean (Blender Run already bakes ~14-16° sprint lean) + dynamic accel lean-in / braking recoil
+    const accelPitch =
+      THREE.MathUtils.clamp(this.smoothedAccel * 0.028, -0.08, 0.1) * (1 - this.slideBlend);
+    const targetPitch = state.isSliding ? -0.06 : 0.04 * this.runBlend + accelPitch;
     this.glbPivot.rotation.x = THREE.MathUtils.lerp(
       this.glbPivot.rotation.x,
       targetPitch,
