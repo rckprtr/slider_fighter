@@ -822,8 +822,8 @@ export class SliderCharacter {
     this.prevPosX = state.x;
     this.prevPosZ = state.z;
     this.hasPrevPos = true;
-    this.smoothedGroundSpeed +=
-      (rawGroundSpeed - this.smoothedGroundSpeed) * Math.min(1, dt * 14);
+    const speedAlpha = 1 - Math.exp(-dt * 9.5);
+    this.smoothedGroundSpeed += (rawGroundSpeed - this.smoothedGroundSpeed) * speedAlpha;
 
     this.root.position.set(state.x, state.y, state.z);
     let angleDiff = state.facingAngle - this.currentFacing;
@@ -895,9 +895,9 @@ export class SliderCharacter {
   }
 
   private updateGlbHero(state: PlayerVisualState, dt: number, angleDiff: number): void {
-    // Smooth continuous Idle <-> Run speed-driven blending (no binary reset snap!)
+    // Smooth continuous Idle <-> Run speed-driven blending (frame-rate independent exponential damping)
     const targetRunBlend = THREE.MathUtils.smoothstep(state.speedRatio, 0.04, 0.45);
-    this.runBlend += (targetRunBlend - this.runBlend) * Math.min(1, dt * 14);
+    this.runBlend += (targetRunBlend - this.runBlend) * (1 - Math.exp(-dt * 11));
 
     // Razor-snappy Slide / SpinSlide transitions (0.09s) layered cleanly over continuous locomotion
     const targetSlideKey: 'slide' | 'spin' | null = state.isSliding
@@ -959,11 +959,16 @@ export class SliderCharacter {
       );
     }
 
-    // Velocity-matched stride cadence: foot speed matches actual asphalt ground speed (zero foot-sliding)
+    // Velocity-matched stride cadence with smooth exponential timeScale damping (zero micro-jitter)
     if (this.actions.run) {
       const clipDuration = Math.max(0.1, this.actions.run.getClip().duration);
-      const matchedTimeScale = (this.smoothedGroundSpeed / RUN_STRIDE_LENGTH) * clipDuration;
-      this.actions.run.timeScale = THREE.MathUtils.clamp(matchedTimeScale, 0.72, 2.55);
+      const targetTimeScale = THREE.MathUtils.clamp(
+        (this.smoothedGroundSpeed / RUN_STRIDE_LENGTH) * clipDuration,
+        0.72,
+        2.55,
+      );
+      const tsAlpha = 1 - Math.exp(-dt * 10);
+      this.actions.run.timeScale += (targetTimeScale - this.actions.run.timeScale) * tsAlpha;
     }
 
     if (this.mixer) {
