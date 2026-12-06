@@ -1,12 +1,10 @@
 import {
-  ALLY_RADIUS,
   BOSS_INTRO_SEC,
   BOSS_RADIUS,
   COMBO_WINDOW_SEC,
   ENEMY_RADII,
   GEAR_PARTS,
   HITSTOP_SEC,
-  MAX_ALLIES,
   MAX_DT_SEC,
   MINIBOSS_RADIUS,
   PLAYER_BASE_MAX_HP,
@@ -700,9 +698,10 @@ export class GameEngine {
     this.updatePlayer(input, dt);
     if (this.phase !== 'playing' && this.phase !== 'boss') return;
 
-    // Update Allies
-    this.updateAllies(dt);
-    if (this.phase !== 'playing' && this.phase !== 'boss') return;
+    // Solo mode: ensure no support allies ever exist
+    if (this.allies.length > 0) {
+      this.allies.length = 0;
+    }
 
     // Spawn & Update Enemies
     if (this.phase === 'playing') {
@@ -1115,10 +1114,20 @@ export class GameEngine {
       const mx = this.miniBossX;
       const mz = this.miniBossZ;
       this.miniBossActive = false;
-      this.addScore(SCORE_MINIBOSS);
+      this.addScore(SCORE_MINIBOSS + 350);
+      this.hp = Math.min(this.maxHp, this.hp + 2);
       this.world.spawnShockwave(mx, mz, 5.2, 0x22d3ee);
       this.world.spawnHitBurst(mx, 1.0, mz, 0x22d3ee, 24);
-      this.recruitAlly(mx, mz);
+      this.audio.play({ type: 'ally_recruit' });
+      this.fireMilestoneOnce('miniboss_defeated', { round: this.round });
+      this.hud.pushNotice({
+        id: `captain-down-${this.round}-${this.spawnedMiniBossCount}`,
+        text: 'CAPTAIN DOWN! +2 HP & +350',
+        icon: 'heart',
+        color: '#22d3ee',
+        priority: 1,
+        durationSec: 2.5,
+      });
     }
   }
 
@@ -1655,158 +1664,6 @@ export class GameEngine {
     }
   }
 
-  private recruitAlly(x: number, z: number): void {
-    this.audio.play({ type: 'ally_recruit' });
-    this.fireMilestoneOnce('miniboss_recruited', { round: this.round });
-
-    if (this.allies.length < MAX_ALLIES) {
-      this.allies.push({
-        id: this.nextEntityId++,
-        x,
-        z,
-        vx: 0,
-        vz: 0,
-        facingAngle: 0,
-        isSliding: false,
-        slideTimer: 0,
-        slideCooldown: 0.8,
-        slideDirX: 0,
-        slideDirZ: 1,
-        sparkAccum: 0,
-      });
-      this.hud.pushNotice({
-        id: `ally-recruited-${this.allies.length}`,
-        text: `WINGMAN RECRUITED! (${this.allies.length}/${MAX_ALLIES} BRIGADE)`,
-        icon: 'crew_skull',
-        color: '#22d3ee',
-        priority: 1,
-        durationSec: 2.5,
-      });
-    } else {
-      this.hp = Math.min(this.maxHp, this.hp + 1);
-      this.hud.pushNotice({
-        id: `ally-full-${this.elapsedSec.toFixed(1)}`,
-        text: 'CREW FULL — +750 PTS & +1 HP!',
-        icon: 'heart',
-        color: '#22d3ee',
-        priority: 2,
-        durationSec: 2.0,
-      });
-    }
-  }
-
-  private updateAllies(dt: number): void {
-    const crewStacks = this.roundUpgrades.brigade_crew ?? 0;
-    const speedMult = 1 + crewStacks * 0.22;
-    const allyDmg = 1 + crewStacks;
-
-    for (let i = 0; i < this.allies.length; i++) {
-      const a = this.allies[i];
-      a.slideCooldown = Math.max(0, a.slideCooldown - dt);
-
-      // Find nearest target (enemy, miniboss, or boss)
-      let tx = this.playerX + Math.cos(this.elapsedSec + i * 2.1) * 3.2;
-      let tz = this.playerZ + Math.sin(this.elapsedSec + i * 2.1) * 3.2;
-      let hasCombatTarget = false;
-      let bestDist = Infinity;
-
-      for (let eIdx = 0; eIdx < this.enemies.length; eIdx++) {
-        const e = this.enemies[eIdx];
-        const d = Math.hypot(e.x - a.x, e.z - a.z);
-        if (d < bestDist) {
-          bestDist = d;
-          tx = e.x;
-          tz = e.z;
-          hasCombatTarget = true;
-        }
-      }
-
-      if (!hasCombatTarget && this.miniBossActive) {
-        tx = this.miniBossX;
-        tz = this.miniBossZ;
-        bestDist = Math.hypot(tx - a.x, tz - a.z);
-        hasCombatTarget = true;
-      }
-
-      if (!hasCombatTarget && this.bossActive && this.phase === 'boss') {
-        tx = this.bossX;
-        tz = this.bossZ;
-        bestDist = Math.hypot(tx - a.x, tz - a.z);
-        hasCombatTarget = true;
-      }
-
-      const dx = tx - a.x;
-      const dz = tz - a.z;
-      const dist = Math.hypot(dx, dz) || 0.001;
-      const nx = dx / dist;
-      const nz = dz / dist;
-
-      if (a.isSliding) {
-        a.slideTimer -= dt;
-        const slideSpd = 18.5 * speedMult;
-        a.vx = a.slideDirX * slideSpd;
-        a.vz = a.slideDirZ * slideSpd;
-        a.x += a.vx * dt;
-        a.z += a.vz * dt;
-        a.facingAngle = Math.atan2(a.slideDirX, a.slideDirZ);
-
-        a.sparkAccum += dt;
-        if (a.sparkAccum >= 0.04) {
-          a.sparkAccum = 0;
-          this.world.spawnSparks(a.x, 0.12, a.z, 2, 0x22d3ee, -a.slideDirX, -a.slideDirZ);
-        }
-
-        // Check ally slide hits
-        for (let eIdx = this.enemies.length - 1; eIdx >= 0; eIdx--) {
-          if (eIdx >= this.enemies.length) {
-            eIdx = this.enemies.length;
-            continue;
-          }
-          const e = this.enemies[eIdx];
-          if (!e) continue;
-          if (Math.hypot(e.x - a.x, e.z - a.z) <= ALLY_RADIUS + e.radius + 0.55) {
-            this.damageEnemy(eIdx, allyDmg, false);
-            if (this.phase !== 'playing' && this.phase !== 'boss') return;
-          }
-        }
-        if (this.miniBossActive && Math.hypot(this.miniBossX - a.x, this.miniBossZ - a.z) <= ALLY_RADIUS + MINIBOSS_RADIUS + 0.4) {
-          this.damageMiniBoss(allyDmg);
-          a.isSliding = false;
-        }
-        if (this.bossActive && this.phase === 'boss' && Math.hypot(this.bossX - a.x, this.bossZ - a.z) <= ALLY_RADIUS + BOSS_RADIUS + 0.4) {
-          this.damageBoss(allyDmg, this.bossState === 'dizzy');
-          a.isSliding = false;
-          if (this.phase !== 'boss') return;
-        }
-
-        if (a.slideTimer <= 0) {
-          a.isSliding = false;
-          a.slideCooldown = Math.max(0.75, 1.35 - crewStacks * 0.15);
-        }
-      } else {
-        const sprintSpd = 7.4 * speedMult;
-        a.vx += (nx * sprintSpd - a.vx) * Math.min(1, dt * 8);
-        a.vz += (nz * sprintSpd - a.vz) * Math.min(1, dt * 8);
-        a.x += a.vx * dt;
-        a.z += a.vz * dt;
-        if (Math.hypot(a.vx, a.vz) > 0.2) {
-          a.facingAngle = Math.atan2(a.vx, a.vz);
-        }
-
-        if (hasCombatTarget && a.slideCooldown <= 0 && dist < 6.8 && dist > 1.4) {
-          a.isSliding = true;
-          a.slideTimer = 0.26;
-          a.slideDirX = nx;
-          a.slideDirZ = nz;
-        }
-      }
-
-      const clamped = clampToArena(a.x, a.z, ALLY_RADIUS);
-      a.x = clamped.x;
-      a.z = clamped.z;
-    }
-  }
-
   // ============================================================================
   // ROUND BOSS ENCOUNTER & VICTORY DRAFT
   // ============================================================================
@@ -2043,8 +1900,8 @@ export class GameEngine {
     this.audio.setPlayingAmbient?.(false);
     this.audio.play({ type: 'victory' });
 
-    // Pick 3 distinct roguelite upgrades
-    const pool = [...ROUND_UPGRADES];
+    // Pick 3 distinct roguelite upgrades (exclude removed brigade_crew wingman mod)
+    const pool = ROUND_UPGRADES.filter((u) => u.id !== 'brigade_crew');
     const choices: RoundUpgradeDef[] = [];
     while (choices.length < 3 && pool.length > 0) {
       const idx = Math.floor(Math.random() * pool.length);
