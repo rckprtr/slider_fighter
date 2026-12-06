@@ -222,9 +222,9 @@ function createGroundHaloMaterial(): THREE.ShaderMaterial {
 }
 
 const TARGET_HERO_HEIGHT = 2.14;
-// Calibrated 1:1 to Epic-3D Law 1E stance-pinned Run clip:
-// blender_stride (2.769m) * (TARGET_HERO_HEIGHT 2.14 / rest_height 1.887m) = 3.14 world units/cycle
-const RUN_STRIDE_LENGTH = 3.14;
+// Calibrated 1:1 to real CMU 09_02 60fps optical mocap Run clip (45f = 0.750s):
+// mocap_stride (2.5806m) * (TARGET_HERO_HEIGHT 2.14 / rest_height 1.887m) = 2.927 world units/cycle
+const RUN_STRIDE_LENGTH = 2.927;
 const SLIDE_TRANSITION_SEC = 0.09; // Razor-snappy knee-slide / spin-slide transition
 
 /**
