@@ -222,8 +222,57 @@ function createGroundHaloMaterial(): THREE.ShaderMaterial {
 }
 
 const TARGET_HERO_HEIGHT = 2.14;
-const RUN_STRIDE_LENGTH = 3.65; // Calibrated world units per full 2-step Run cycle at TARGET_HERO_HEIGHT
+// Calibrated 1:1 to Epic-3D Law 1E stance-pinned Run clip:
+// blender_stride (2.769m) * (TARGET_HERO_HEIGHT 2.14 / rest_height 1.887m) = 3.14 world units/cycle
+const RUN_STRIDE_LENGTH = 3.14;
 const SLIDE_TRANSITION_SEC = 0.09; // Razor-snappy knee-slide / spin-slide transition
+
+/**
+ * Epic-3D Law 2 / kinematics_3d.js dt-invariant semi-implicit 2nd-order damped harmonic spring.
+ */
+class DampedSpring1D {
+  public pos: number;
+  public vel = 0;
+  private readonly omega: number;
+  private readonly zeta: number;
+
+  constructor(omega = 13.0, zeta = 0.78, initial = 0) {
+    this.omega = omega;
+    this.zeta = zeta;
+    this.pos = initial;
+  }
+
+  public step(target: number, dt: number): number {
+    const h = Math.min(dt, 1 / 20);
+    const f = 1.0 + 2.0 * h * this.zeta * this.omega;
+    const oo = this.omega * this.omega;
+    const hoo = h * oo;
+    const hhoo = h * hoo;
+    const detInv = 1.0 / (f + hhoo);
+
+    const delta = this.pos * f + this.vel * h + target * hhoo;
+    this.vel = (this.vel - (delta - target) * hoo) * detInv;
+    this.pos = delta * detInv;
+    return this.pos;
+  }
+}
+
+/**
+ * Epic-3D Law 2 / kinematics_3d.js Newtonian centripetal turn banking:
+ * phi_bank = clamp(atan(v^2 * kappa / g), -maxBankRad, +maxBankRad)
+ */
+function computeCentripetalBank(
+  speed: number,
+  curvature: number,
+  gravity = 9.81,
+  maxBankRad = 0.28,
+): number {
+  return THREE.MathUtils.clamp(
+    Math.atan((speed * speed * curvature) / gravity),
+    -maxBankRad,
+    maxBankRad,
+  );
+}
 
 /**
  * Articulated 3D Tactical Macabre Slider character.
@@ -282,6 +331,11 @@ export class SliderCharacter {
   private prevSpeedRatio = 0;
   private smoothedAccel = 0;
   private smoothedYawRate = 0;
+  private wasSliding = false;
+  // Epic-3D Law 2/3 dt-invariant 2nd-order harmonic springs (banking, pitch, slide touchdown squash)
+  private readonly bankSpring = new DampedSpring1D(13.0, 0.78, 0);
+  private readonly pitchSpring = new DampedSpring1D(14.0, 0.76, 0);
+  private readonly squashSpring = new DampedSpring1D(18.0, 0.58, 0);
   private glbGear: GlbGearRefs = {
     suitMats: [],
     trimMats: [],
@@ -982,28 +1036,30 @@ export class SliderCharacter {
       this.glbPivot.rotation.y *= Math.max(0, 1 - dt * 14);
     }
 
-    // Athletic turn-banking roll while running + dynamic knee-drop carve banking + subtle stun wobble
-    const runBank =
-      THREE.MathUtils.clamp(-this.smoothedYawRate * 0.045, -0.22, 0.22) *
+    // Epic-3D Law 2 Newtonian centripetal turn banking + dynamic carve roll + 2nd-order spring filter
+    const effSpeed = Math.max(this.smoothedGroundSpeed, 0.5);
+    const curvature = -this.smoothedYawRate / effSpeed;
+    const centripetalBank =
+      computeCentripetalBank(this.smoothedGroundSpeed, curvature, 9.81, 0.26) *
       this.runBlend *
       (1 - this.slideBlend);
     const carveRoll = THREE.MathUtils.clamp(-angleDiff * 0.55, -0.35, 0.35) * this.slideBlend;
     const stunWobble = state.stunned ? Math.sin(this.animPhase * 4.5) * 0.22 : 0;
-    this.glbPivot.rotation.z = THREE.MathUtils.lerp(
-      this.glbPivot.rotation.z,
-      runBank + carveRoll + stunWobble,
-      Math.min(1, dt * 14),
-    );
+    this.glbPivot.rotation.z = this.bankSpring.step(centripetalBank + carveRoll + stunWobble, dt);
 
-    // Subtle steady lean (Blender Run already bakes ~14-16° sprint lean) + dynamic accel lean-in / braking recoil
+    // Subtle steady lean (Blender Run bakes ~23° predatory hunch) + spring-damped accel lean-in / braking recoil
     const accelPitch =
       THREE.MathUtils.clamp(this.smoothedAccel * 0.028, -0.08, 0.1) * (1 - this.slideBlend);
-    const targetPitch = state.isSliding ? -0.06 : 0.04 * this.runBlend + accelPitch;
-    this.glbPivot.rotation.x = THREE.MathUtils.lerp(
-      this.glbPivot.rotation.x,
-      targetPitch,
-      Math.min(1, dt * 12),
-    );
+    const targetPitch = state.isSliding ? -0.06 : 0.03 * this.runBlend + accelPitch;
+    this.glbPivot.rotation.x = this.pitchSpring.step(targetPitch, dt);
+
+    // Epic-3D Law 2 underdamped harmonic touchdown squash impulse on slide entry/exit
+    if (state.isSliding !== this.wasSliding) {
+      this.squashSpring.vel += state.isSliding ? -1.45 : +0.95;
+      this.wasSliding = state.isSliding;
+    }
+    const squash = THREE.MathUtils.clamp(this.squashSpring.step(0, dt), -0.075, 0.075);
+    this.glbPivot.scale.set(1 - squash * 0.35, 1 + squash, 1 - squash * 0.35);
 
     // Dynamic spark-emissive surge on Gear_Sparks_Emissive: dark flint when idle, blazing hot orange/white when sliding or Tier 4-6
     const tierCount = state.unlockedGear.length;
